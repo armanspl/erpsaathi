@@ -213,8 +213,8 @@
                     <div>
                         <label class="form-label">Basic salary</label>
                         <input v-model="form.salary" type="number" min="0" step="0.01" class="form-input" placeholder="₹" />
-                        <p v-if="Number(profile.increment_salary) > 0" class="mt-1 text-xs text-slate-500">
-                            Total salary: ₹{{ (Number(form.salary || 0) + Number(profile.increment_salary || 0)).toLocaleString('en-IN') }} (basic + increment)
+                        <p v-if="totalIncrements(profile) > 0" class="mt-1 text-xs text-slate-500">
+                            Total salary: ₹{{ (Number(form.salary || 0) + totalIncrements(profile)).toLocaleString('en-IN') }} (basic + increments)
                         </p>
                     </div>
                     <div class="sm:col-span-2 border-t border-slate-100 pt-4 dark:border-slate-800">
@@ -360,7 +360,7 @@ import EmployeeProfileFormFields from '../../components/people/EmployeeProfileFo
 import EmployeeProfileModal from '../../components/people/EmployeeProfileModal.vue';
 import { downloadStaffProfiles } from '../../utils/downloadExport';
 import { statusBadgeClass } from '../../utils/colors';
-import { emptyProfile, normalizeCustomFields, profileFromFields } from '../../utils/customFields';
+import { emptyProfile, normalizeCustomFields, profileFromFields, totalIncrements } from '../../utils/customFields';
 import { pushToast } from '../../utils/toast';
 
 const viewModes = [

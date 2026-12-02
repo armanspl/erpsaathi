@@ -8,7 +8,12 @@ export const PROFILE_FIELDS = {
     subject: 'Subject',
     section: 'Section',
     joining_salary: 'Basic Salary at Joining',
-    increment_salary: 'Increment Salary',
+    increment_1: 'Increment 1',
+    increment_1_date: 'Increment 1 Date',
+    increment_2: 'Increment 2',
+    increment_2_date: 'Increment 2 Date',
+    increment_3: 'Increment 3',
+    increment_3_date: 'Increment 3 Date',
     dob: 'Date of Birth',
     category: 'Category',
     hs_year: 'HS Year',
@@ -61,4 +66,9 @@ export function normalizeCustomFields(fields) {
         list.push({ label, value: String(value ?? '').trim() });
     });
     return list;
+}
+
+/** Sum of Increment 1–3 amounts in a profile object (blank = 0). */
+export function totalIncrements(profile) {
+    return [1, 2, 3].reduce((sum, n) => sum + (Number(profile?.[`increment_${n}`]) || 0), 0);
 }

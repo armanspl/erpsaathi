@@ -110,8 +110,8 @@
                 <div>
                     <label class="form-label">Basic salary (present)</label>
                     <input v-model="form.salary" type="number" min="0" step="0.01" class="form-input" placeholder="₹" />
-                    <p v-if="Number(profile.increment_salary) > 0" class="mt-1 text-xs text-slate-500">
-                        Total salary: ₹{{ (Number(form.salary || 0) + Number(profile.increment_salary || 0)).toLocaleString('en-IN') }} (basic + increment)
+                    <p v-if="totalIncrements(profile) > 0" class="mt-1 text-xs text-slate-500">
+                        Total salary: ₹{{ (Number(form.salary || 0) + totalIncrements(profile)).toLocaleString('en-IN') }} (basic + increments)
                     </p>
                 </div>
                 <div>
@@ -150,7 +150,7 @@ import StatCard from '../../components/common/StatCard.vue';
 import SlideOver from '../../components/common/SlideOver.vue';
 import EmployeeProfileFormFields from '../../components/people/EmployeeProfileFormFields.vue';
 import EmployeeProfileModal from '../../components/people/EmployeeProfileModal.vue';
-import { emptyProfile, profileFromFields } from '../../utils/customFields';
+import { emptyProfile, profileFromFields, totalIncrements } from '../../utils/customFields';
 import { downloadStaffProfiles } from '../../utils/downloadExport';
 import { invalidatePeopleLookups } from '../../api/people';
 import client from '../../api/client';

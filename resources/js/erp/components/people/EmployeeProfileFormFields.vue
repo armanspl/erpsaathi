@@ -38,10 +38,33 @@
                     <label class="form-label">Basic salary at the time of joining</label>
                     <input v-model="profile.joining_salary" type="number" min="0" step="1" class="form-input" placeholder="₹" />
                 </div>
-                <div>
-                    <label class="form-label">Increment salary</label>
-                    <input v-model="profile.increment_salary" type="number" min="0" step="1" class="form-input" placeholder="₹ increment over basic" />
+            </div>
+        </section>
+
+        <section>
+            <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Increments</h3>
+            <div class="space-y-2">
+                <div v-for="n in [1, 2, 3]" :key="n" class="grid grid-cols-[5.5rem_1fr_1fr] items-end gap-2">
+                    <span class="pb-2.5 text-sm font-medium text-slate-600 dark:text-slate-300">Increment {{ n }}</span>
+                    <div>
+                        <label class="form-label">Amount</label>
+                        <input v-model="profile[`increment_${n}`]" type="number" min="0" step="1" class="form-input" placeholder="₹" />
+                    </div>
+                    <div>
+                        <label class="form-label">Date</label>
+                        <input
+                            v-if="isDateLike(profile[`increment_${n}_date`])"
+                            type="date"
+                            class="form-input"
+                            :value="toIso(profile[`increment_${n}_date`])"
+                            @input="profile[`increment_${n}_date`] = fromIso($event.target.value)"
+                        />
+                        <input v-else v-model="profile[`increment_${n}_date`]" type="text" class="form-input" placeholder="DD-MM-YYYY" />
+                    </div>
                 </div>
+                <p v-if="totalIncrements(profile) > 0" class="text-xs text-slate-500">
+                    Total increments: <strong class="text-slate-700 dark:text-slate-200">₹{{ totalIncrements(profile).toLocaleString('en-IN') }}</strong>
+                </p>
             </div>
         </section>
 
@@ -88,6 +111,7 @@
 
 <script setup>
 import { computed } from 'vue';
+import { totalIncrements } from '../../utils/customFields';
 
 const props = defineProps({
     /** Reactive object from emptyProfile() / profileFromFields() — edited in place. */
