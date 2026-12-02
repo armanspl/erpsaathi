@@ -920,7 +920,6 @@ const columns = [
     { key: 'section', label: 'Section', type: 'section' },
     { key: 'mobile', label: 'Mobile', type: 'phone' },
     { key: 'status', label: 'Status', type: 'status' },
-    { key: 'rte', label: 'RTE' },
 ];
 
 const filters = computed(() => [
@@ -930,7 +929,6 @@ const filters = computed(() => [
     { key: 'status', label: 'Status', type: 'select', options: ['Active', 'Inactive'] },
     { key: 'gender', label: 'Gender', type: 'select', options: ['Male', 'Female'] },
     { key: 'transport', label: 'Transport', type: 'select', options: ['Yes', 'No'] },
-    { key: 'rte', label: 'RTE', type: 'select', options: ['Yes', 'No'] },
 ]);
 
 const loading = ref(true);
@@ -1349,7 +1347,6 @@ const filteredRows = computed(() =>
         if (filterValues.status && row.status !== filterValues.status) return false;
         if (filterValues.gender && row.gender !== filterValues.gender) return false;
         if (filterValues.transport && row.transport !== filterValues.transport) return false;
-        if (filterValues.rte && (row.rte === 'RTE' ? 'Yes' : 'No') !== filterValues.rte) return false;
         return true;
     }),
 );

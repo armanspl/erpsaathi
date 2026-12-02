@@ -110,6 +110,9 @@
                 <div>
                     <label class="form-label">Basic salary (present)</label>
                     <input v-model="form.salary" type="number" min="0" step="0.01" class="form-input" placeholder="₹" />
+                    <p v-if="Number(profile.increment_salary) > 0" class="mt-1 text-xs text-slate-500">
+                        Total salary: ₹{{ (Number(form.salary || 0) + Number(profile.increment_salary || 0)).toLocaleString('en-IN') }} (basic + increment)
+                    </p>
                 </div>
                 <div>
                     <label class="form-label">Status</label>

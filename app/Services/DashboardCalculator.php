@@ -63,7 +63,7 @@ class DashboardCalculator
             'category_by_class' => self::categoryByClass($students, $session, $allSessions),
             'fee_collection_status' => $feeBundle['fee_collection_status'],
             'recent_admissions' => self::recentAdmissions($session, $allSessions),
-            'pending_tasks' => self::pendingTasks($feeReport['defaulters_count']),
+            'recent_receipts' => self::recentReceipts($session, $allSessions),
             'upcoming_events' => self::upcomingEvents($today, $session, $allSessions),
             'recent_activities' => self::recentActivities(),
         ];
@@ -352,15 +352,33 @@ class DashboardCalculator
             ->all();
     }
 
-    private static function pendingTasks(int $feeDefaultersCount): array
+    /**
+     * Latest fee receipts for the dashboard tile (newest first): date, receipt no, amount
+     * (net of refunds), student. Rolled-back receipts are left out; a picked session shows
+     * only receipts that touch it.
+     */
+    private static function recentReceipts(?AcademicSession $session, bool $allSessions): array
     {
-        return [
-            ['label' => 'Fee Payments Pending', 'count' => $feeDefaultersCount, 'to' => '/fee-management/fee-due'],
-            ['label' => 'Leave Requests Pending', 'count' => LeaveRequest::where('status', 'Pending')->count(), 'to' => '/attendance/leave-approval'],
-            ['label' => 'Admission Enquiries', 'count' => AdmissionEnquiry::whereIn('stage', ['enquiry', 'follow_up', 'registered'])->count(), 'to' => '/admissions/enquiry'],
-            ['label' => 'Salary Slips Pending', 'count' => SalarySlip::where('status', 'Pending')->count(), 'to' => '/finance-and-payroll/salary-slips'],
-            ['label' => 'Import Failed Records', 'count' => ImportFailedRow::count(), 'to' => '/import-export?type=failed-records'],
-        ];
+        return FeePayment::query()
+            ->with(['student:id,name,admission_no,school_class_id', 'student.schoolClass:id,name'])
+            ->where('status', '!=', 'Rolled Back')
+            ->when(! $allSessions && $session, fn ($q) => $q->touchingSessions([$session->id]))
+            ->orderByDesc('payment_date')
+            ->orderByDesc('id')
+            ->limit(6)
+            ->get(['id', 'student_id', 'receipt_no', 'payment_date', 'amount', 'refunded_amount', 'payment_mode'])
+            ->map(fn (FeePayment $p) => [
+                'id' => $p->id,
+                'receipt_no' => $p->receipt_no,
+                'date' => optional($p->payment_date)->format('d M Y') ?? '—',
+                'amount' => round((float) $p->amount - (float) $p->refunded_amount, 2),
+                'mode' => $p->payment_mode,
+                'student_id' => $p->student_id,
+                'name' => $p->student?->name ?? '—',
+                'adm' => $p->student?->admission_no,
+                'class' => $p->student?->schoolClass?->name,
+            ])
+            ->all();
     }
 
     /**

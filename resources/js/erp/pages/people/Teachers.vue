@@ -210,6 +210,13 @@
                             <option value="inactive">Inactive</option>
                         </select>
                     </div>
+                    <div>
+                        <label class="form-label">Basic salary</label>
+                        <input v-model="form.salary" type="number" min="0" step="0.01" class="form-input" placeholder="₹" />
+                        <p v-if="Number(profile.increment_salary) > 0" class="mt-1 text-xs text-slate-500">
+                            Total salary: ₹{{ (Number(form.salary || 0) + Number(profile.increment_salary || 0)).toLocaleString('en-IN') }} (basic + increment)
+                        </p>
+                    </div>
                     <div class="sm:col-span-2 border-t border-slate-100 pt-4 dark:border-slate-800">
                         <EmployeeProfileFormFields :profile="profile" type="teacher" />
                     </div>
@@ -378,7 +385,7 @@ const sortDir = ref('asc');
 
 const formOpen = ref(false);
 const editing = ref(null);
-const form = reactive({ employee_id: '', name: '', phone: '', email: '', status: 'active', school_class_id: null });
+const form = reactive({ employee_id: '', name: '', phone: '', email: '', status: 'active', school_class_id: null, salary: '' });
 const profile = reactive(emptyProfile());
 const signatureInput = ref(null);
 const signatureFile = ref(null);
@@ -543,7 +550,7 @@ async function syncSignature(teacherId) {
 
 function openAdd() {
     editing.value = null;
-    Object.assign(form, { employee_id: '', name: '', phone: '', email: '', status: 'active', school_class_id: null });
+    Object.assign(form, { employee_id: '', name: '', phone: '', email: '', status: 'active', school_class_id: null, salary: '' });
     Object.assign(profile, emptyProfile());
     resetSignatureState();
     formOpen.value = true;
@@ -558,6 +565,7 @@ function openEdit(teacher) {
         email: teacher.email || '',
         status: teacher.status,
         school_class_id: teacher.school_class_id,
+        salary: teacher.salary ?? '',
     });
     Object.assign(profile, profileFromFields(teacher.custom_field_values));
     resetSignatureState(teacher.signature_url || '');
@@ -571,7 +579,7 @@ async function save() {
     }
     saving.value = true;
     try {
-        const payload = { ...form, profile: { ...profile } };
+        const payload = { ...form, salary: form.salary === '' || form.salary === null ? null : form.salary, profile: { ...profile } };
         let response;
         if (editing.value) {
             response = await client.put(`/people/teachers/${editing.value.id}`, payload);

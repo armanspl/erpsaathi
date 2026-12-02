@@ -38,6 +38,10 @@
                     <label class="form-label">Basic salary at the time of joining</label>
                     <input v-model="profile.joining_salary" type="number" min="0" step="1" class="form-input" placeholder="₹" />
                 </div>
+                <div>
+                    <label class="form-label">Increment salary</label>
+                    <input v-model="profile.increment_salary" type="number" min="0" step="1" class="form-input" placeholder="₹ increment over basic" />
+                </div>
             </div>
         </section>
 
@@ -105,6 +109,7 @@ const CATEGORIES = ['GEN', 'OBC', 'SC', 'ST', 'EWS'];
 const DATE_FIELDS = [
     { key: 'dob', label: 'Date of birth' },
     { key: 'join_date', label: 'Join date' },
+    { key: 'leaving_date', label: 'Leaving date' },
 ];
 const YEAR_FIELDS = [
     { key: 'hs_year', label: 'HS year' },

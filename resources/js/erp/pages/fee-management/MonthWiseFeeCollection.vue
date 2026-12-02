@@ -3,13 +3,14 @@
         <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
                 <h1 class="text-2xl font-bold text-slate-900 dark:text-slate-100">Month-wise Fee Collection</h1>
-                <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                <p v-if="view === 'vehicle'" class="mt-1 text-sm text-slate-500 dark:text-slate-400">Transport fee collected and pending, vehicle by vehicle.</p>
+                <p v-else class="mt-1 text-sm text-slate-500 dark:text-slate-400">
                     See cash collected by <strong class="font-medium text-slate-700 dark:text-slate-200">Payment Month</strong>
                     (when money was received) and which <strong class="font-medium text-slate-700 dark:text-slate-200">Fee Month(s)</strong>
                     each payment cleared.
                 </p>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
+            <div v-if="view === 'collection'" class="flex flex-wrap items-center gap-2">
                 <button type="button" class="btn-outline" :disabled="exporting || !rows.length" @click="runExport('csv')">
                     {{ exporting === 'csv' ? 'Exporting…' : 'CSV' }}
                 </button>
@@ -19,6 +20,21 @@
             </div>
         </div>
 
+        <!-- Month-wise collection / Vehicle-wise income -->
+        <div class="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+            <button
+                v-for="v in [{ key: 'collection', label: 'Month-wise collection' }, { key: 'vehicle', label: 'Vehicle-wise income' }]"
+                :key="v.key"
+                type="button"
+                class="rounded-md px-3.5 py-1.5 text-sm font-medium transition"
+                :class="view === v.key ? 'bg-white text-primary-700 shadow-sm dark:bg-slate-700 dark:text-primary-300' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'"
+                @click="view = v.key"
+            >{{ v.label }}</button>
+        </div>
+
+        <VehicleIncome v-if="view === 'vehicle'" />
+
+        <template v-else>
         <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
                 <div>
@@ -214,6 +230,7 @@
                 </div>
             </div>
         </div>
+        </template>
     </div>
 </template>
 
@@ -223,6 +240,10 @@ import { fetchAcademicsLookups } from '../../api/academics';
 import client from '../../api/client';
 import { erpStore } from '../../store';
 import { pushToast } from '../../utils/toast';
+import VehicleIncome from '../../components/fee/VehicleIncome.vue';
+
+// Month-wise collection (default) or Vehicle-wise income (?view=vehicle).
+const view = ref(new URLSearchParams(window.location.search).get('view') === 'vehicle' ? 'vehicle' : 'collection');
 
 const loading = ref(false);
 const exporting = ref(null);

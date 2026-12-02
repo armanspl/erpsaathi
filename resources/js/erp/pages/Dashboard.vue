@@ -160,15 +160,18 @@
                     </div>
                 </DashCard>
 
-                <DashCard title="Pending tasks" icon="alert">
+                <DashCard title="Last fee receipts" icon="file" to="/fee-management/fee-receipt">
                     <ul class="dash-list">
-                        <li v-for="t in pendingTasks" :key="t.label">
-                            <RouterLink :to="t.to" class="dash-task">
-                                <span>{{ t.label }}</span>
-                                <span class="dash-badge" :class="t.count > 0 ? 'is-warn' : ''">{{ t.count }}</span>
+                        <li v-for="r in recentReceipts" :key="r.id">
+                            <RouterLink :to="{ path: '/fee-management/fee-receipt', query: { student_id: r.student_id } }" class="dash-task dash-receipt">
+                                <span class="dash-receipt__main">
+                                    <span class="dash-receipt__name">{{ r.name }}</span>
+                                    <span class="dash-receipt__meta">{{ r.date }} · Rcpt {{ r.receipt_no || '—' }}<template v-if="r.adm"> · {{ r.adm }}</template></span>
+                                </span>
+                                <span class="dash-badge is-warn">₹{{ money(r.amount) }}</span>
                             </RouterLink>
                         </li>
-                        <li v-if="!pendingTasks.length" class="dash-empty">Nothing pending.</li>
+                        <li v-if="!recentReceipts.length" class="dash-empty">No fee receipts yet.</li>
                     </ul>
                 </DashCard>
 
@@ -380,7 +383,7 @@ const categorySummary = computed(() => categoryByClass.value.reduce((acc, row) =
     return acc;
 }, { boys: 0, girls: 0, rteBoys: 0, rteGirls: 0 }));
 const recentAdmissions = ref([]);
-const pendingTasks = ref([]);
+const recentReceipts = ref([]);
 const upcomingEvents = ref([]);
 const recentActivities = ref([]);
 /** Session key used for the in-flight / last successful dashboard fetch — skips duplicate loads. */
@@ -489,7 +492,7 @@ async function load() {
         feeCollectionStatus.value = data.fee_collection_status || [];
         categoryByClass.value = data.category_by_class || [];
         recentAdmissions.value = data.recent_admissions || [];
-        pendingTasks.value = data.pending_tasks || [];
+        recentReceipts.value = data.recent_receipts || [];
         upcomingEvents.value = data.upcoming_events || [];
         recentActivities.value = data.recent_activities || [];
     } catch (e) {
@@ -1067,7 +1070,26 @@ const quickActions = [
     color: var(--erp-muted, #9a958c);
 }
 
-/* ── Pending tasks ── */
+/* ── Last fee receipts ── */
+.dash-receipt__main {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+}
+.dash-receipt__name {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.dash-receipt__meta {
+    font-size: 0.74rem;
+    color: var(--erp-muted, #9a958c);
+}
+.dash-receipt .dash-badge {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
 .dash-list {
     list-style: none;
     margin: 0;

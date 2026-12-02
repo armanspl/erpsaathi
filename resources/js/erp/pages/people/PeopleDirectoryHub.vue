@@ -19,5 +19,7 @@ const TABS = [
     { id: 'teachers', label: 'Teachers', icon: 'presentation', items: [{ key: 'teachers', label: 'Teachers', path: '/people/teachers' }] },
     { id: 'staff', label: 'Staff', icon: 'briefcase', items: [{ key: 'staff', label: 'Staff', path: '/people/staff' }] },
     { id: 'drivers', label: 'Drivers', icon: 'bus', items: [{ key: 'drivers', label: 'Drivers', path: '/people/drivers' }] },
+    // Same permission as Students (people.students.view).
+    { id: 'fee-punctuality', label: 'Fee Punctuality', icon: 'rupee', items: [{ key: 'students', label: 'Fee Punctuality', path: '/people/fee-punctuality' }] },
 ];
 </script>

@@ -28,10 +28,11 @@ class ParentController extends Controller
             ->orderBy('name')
             ->get();
 
-        $childCounts = $this->childCountsByParentId();
+        $children = $this->childrenByParentId();
 
-        $parents->each(function (ParentGuardian $parent) use ($childCounts) {
-            $parent->children_count = $childCounts[$parent->id] ?? 0;
+        $parents->each(function (ParentGuardian $parent) use ($children) {
+            $parent->children = $children[$parent->id] ?? [];
+            $parent->children_count = count($parent->children);
             $parent->students_as_father_count = 0;
             $parent->students_as_mother_count = 0;
             $parent->students_as_guardian_count = 0;
@@ -89,21 +90,37 @@ class ParentController extends Controller
      *
      * @return array<int, int>
      */
-    private function childCountsByParentId(): array
+    /**
+     * Students linked to each parent (as father, mother or guardian) — one query.
+     *
+     * @return array<int, list<array{id: int, name: string, admission_no: ?string, class: ?string, section: ?string, status: ?string, relation: string}>>
+     */
+    private function childrenByParentId(): array
     {
-        $counts = [];
-        foreach (['father_id', 'mother_id', 'guardian_id'] as $column) {
-            foreach (
-                Student::query()
-                    ->whereNotNull($column)
-                    ->selectRaw("{$column} as parent_id, COUNT(*) as aggregate")
-                    ->groupBy($column)
-                    ->pluck('aggregate', 'parent_id') as $parentId => $aggregate
-            ) {
-                $counts[(int) $parentId] = ($counts[(int) $parentId] ?? 0) + (int) $aggregate;
+        $out = [];
+        $students = Student::query()
+            ->with(['schoolClass:id,name', 'section:id,name'])
+            ->where(fn ($q) => $q->whereNotNull('father_id')->orWhereNotNull('mother_id')->orWhereNotNull('guardian_id'))
+            ->orderBy('name')
+            ->get(['id', 'name', 'admission_no', 'status', 'school_class_id', 'section_id', 'father_id', 'mother_id', 'guardian_id']);
+
+        foreach ($students as $s) {
+            foreach (['father_id' => 'Father', 'mother_id' => 'Mother', 'guardian_id' => 'Guardian'] as $column => $relation) {
+                if (! $s->{$column}) {
+                    continue;
+                }
+                $out[(int) $s->{$column}][] = [
+                    'id' => $s->id,
+                    'name' => $s->name,
+                    'admission_no' => $s->admission_no,
+                    'class' => $s->schoolClass?->name,
+                    'section' => $s->section?->name,
+                    'status' => $s->status,
+                    'relation' => $relation,
+                ];
             }
         }
 
-        return $counts;
+        return $out;
     }
 }

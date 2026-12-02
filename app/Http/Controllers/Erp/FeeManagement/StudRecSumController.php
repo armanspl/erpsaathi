@@ -107,7 +107,7 @@ class StudRecSumController extends DemandSlipController
         foreach ($keys as $i => $k) {
             $col = Coordinate::stringFromColumnIndex($i + 1);
             if ($isAmount($k)) {
-                $sheet->getStyle("{$col}2:{$col}{$r}")->getNumberFormat()->setFormatCode('#,##0.00;-#,##0.00');
+                $sheet->getStyle("{$col}2:{$col}{$r}")->getNumberFormat()->setFormatCode(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_GENERAL); // 1450, not 1450.00
                 $sheet->getColumnDimension($col)->setWidth(12);
             } else {
                 $sheet->getColumnDimension($col)->setWidth(match ($k) {

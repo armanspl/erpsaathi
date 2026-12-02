@@ -285,6 +285,7 @@ Route::prefix('people')->name('people.')->group(function () {
     Route::middleware('erp.permission:people.students.view')->group(function () {
         Route::get('students', [StudentController::class, 'index'])->name('students.index');
         Route::get('students-rte', [StudentController::class, 'rteList'])->name('students.rte-list');
+        Route::get('fee-punctuality', [\App\Http\Controllers\Erp\People\FeePunctualityController::class, 'index'])->name('fee-punctuality.index');
         Route::get('students/{student}', [StudentController::class, 'show'])->name('students.show');
         Route::get('students/{student}/fee-months', [StudentController::class, 'feeMonths'])->name('students.fee-months');
     });
@@ -396,6 +397,7 @@ Route::prefix('fee-management')->name('fee-management.')->group(function () {
     Route::get('fee-history/meta', [FeeHistoryController::class, 'meta'])->name('fee-history.meta');
     Route::get('fee-history', [FeeHistoryController::class, 'index'])->name('fee-history.index');
     Route::get('fee-history/export', [FeeHistoryController::class, 'export'])->name('fee-history.export');
+    Route::get('fee-history/vehicle-wise', [\App\Http\Controllers\Erp\FeeManagement\VehicleIncomeController::class, 'index'])->name('fee-history.vehicle-wise');
     Route::get('month-wise-collection/meta', [MonthWiseFeeCollectionController::class, 'meta'])->name('month-wise-collection.meta');
     Route::get('month-wise-collection', [MonthWiseFeeCollectionController::class, 'index'])->name('month-wise-collection.index');
     Route::get('month-wise-collection/export', [MonthWiseFeeCollectionController::class, 'export'])->name('month-wise-collection.export');

@@ -1258,13 +1258,26 @@ const modalStudents = computed(() => {
     return rows.slice(0, 100);
 });
 
+/** "2026-04" → { key: "2026-03", label: "Mar 2026" } — the month before a session's first month. */
+function monthBefore(key) {
+    const [y, m] = String(key).split('-').map(Number);
+    const d = new Date(y, m - 2, 1);
+    const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    return { key: k, label: d.toLocaleString('en-US', { month: 'short' }) + ` ${d.getFullYear()}`, date: `${k}-01` };
+}
+
 const monthBlocks = computed(() => {
     const blocks = [];
-    if (feeMeta.value?.previous_session?.months?.length) {
-        blocks.push({ key: 'prev', label: 'Previous session', months: feeMeta.value.previous_session.months });
+    const curr = feeMeta.value?.current_session?.months || [];
+    // Current session always starts from March: the month before its first month (school
+    // counts March in the new year). That March is moved out of the previous session's block.
+    const leadMarch = curr.length && curr[0].key.endsWith('-04') ? monthBefore(curr[0].key) : null;
+    const prev = (feeMeta.value?.previous_session?.months || []).filter((m) => m.key !== leadMarch?.key);
+    if (prev.length) {
+        blocks.push({ key: 'prev', label: 'Previous session', months: prev });
     }
-    if (feeMeta.value?.current_session?.months?.length) {
-        blocks.push({ key: 'curr', label: 'Current session', months: feeMeta.value.current_session.months });
+    if (curr.length) {
+        blocks.push({ key: 'curr', label: 'Current session', months: leadMarch ? [leadMarch, ...curr] : curr });
     }
     if (feeMeta.value?.next_session?.months?.length) {
         blocks.push({ key: 'next', label: 'Next session', months: feeMeta.value.next_session.months });

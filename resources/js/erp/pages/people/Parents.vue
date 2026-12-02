@@ -24,7 +24,7 @@
                         <th class="cursor-pointer px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500" @click="toggleSort('phone')">Phone {{ sortArrow('phone') }}</th>
                         <th class="cursor-pointer px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500" @click="toggleSort('email')">Email {{ sortArrow('email') }}</th>
                         <th class="cursor-pointer px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500" @click="toggleSort('occupation')">Occupation {{ sortArrow('occupation') }}</th>
-                        <th class="cursor-pointer px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500" @click="toggleSort('children_count')">Children {{ sortArrow('children_count') }}</th>
+                        <th class="cursor-pointer px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500" @click="toggleSort('children_count')">Linked Students {{ sortArrow('children_count') }}</th>
                         <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">Action</th>
                     </tr>
                 </thead>
@@ -40,7 +40,17 @@
                         <td class="px-4 py-3 text-slate-500 dark:text-slate-400">{{ p.phone || '—' }}</td>
                         <td class="px-4 py-3 text-slate-500 dark:text-slate-400">{{ p.email || '—' }}</td>
                         <td class="px-4 py-3 text-slate-500 dark:text-slate-400">{{ p.occupation || '—' }}</td>
-                        <td class="px-4 py-3 text-slate-500 dark:text-slate-400">{{ p.children_count }}</td>
+                        <td class="px-4 py-3">
+                            <span v-if="!p.children?.length" class="text-xs text-amber-600">Not linked</span>
+                            <ul v-else class="space-y-1">
+                                <li v-for="c in p.children" :key="`${c.id}-${c.relation}`" class="leading-tight">
+                                    <span class="font-medium text-slate-800 dark:text-slate-100">{{ c.name }}</span>
+                                    <span class="ml-1 rounded bg-slate-100 px-1 py-0.5 text-[10px] font-semibold uppercase text-slate-500 dark:bg-slate-800 dark:text-slate-400">{{ c.relation }}</span>
+                                    <span v-if="c.status && c.status !== 'Active'" class="ml-1 rounded bg-rose-50 px-1 py-0.5 text-[10px] font-semibold uppercase text-rose-600 dark:bg-rose-500/10">{{ c.status }}</span>
+                                    <span class="block text-xs text-slate-400">{{ c.admission_no || '—' }} · Class {{ c.class || '—' }}<template v-if="c.section">-{{ c.section }}</template></span>
+                                </li>
+                            </ul>
+                        </td>
                         <td class="px-4 py-3">
                             <div class="flex items-center justify-end gap-1">
                                 <button type="button" title="Edit" class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-primary-600 dark:hover:bg-slate-800" @click="openEdit(p)">✎</button>
@@ -113,7 +123,7 @@ const form = reactive({ name: '', phone: '', email: '', occupation: '', qualific
 
 const filteredParents = computed(() =>
     parents.value.filter((p) => {
-        if (filterValues.search && !`${p.name} ${p.phone} ${p.email}`.toLowerCase().includes(filterValues.search.toLowerCase())) return false;
+        if (filterValues.search && !`${p.name} ${p.phone} ${p.email} ${(p.children || []).map((c) => `${c.name} ${c.admission_no}`).join(' ')}`.toLowerCase().includes(filterValues.search.toLowerCase())) return false;
         return true;
     }),
 );
