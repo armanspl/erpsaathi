@@ -464,9 +464,8 @@ class FeePaymentController extends Controller
                 throw ValidationException::withMessages(['payment_date' => 'A back-dated payment cannot have a future date.']);
             }
         }
-        if ($manualReceiptNo !== '' && FeePayment::query()->where('receipt_no', $manualReceiptNo)->exists()) {
-            throw ValidationException::withMessages(['receipt_no' => "Receipt no. {$manualReceiptNo} already exists."]);
-        }
+        // A typed receipt no. may repeat one already saved (receipt books restart / school's own
+        // duplicates) — it is saved as entered.
 
         if (empty($data['items']) && $transportFee <= 0 && $transportDiscount <= 0) {
             throw ValidationException::withMessages(['items' => 'Add at least one fee item or a transport fee.']);
@@ -1417,9 +1416,13 @@ class FeePaymentController extends Controller
 
             // Reverse the matching bank deposit (if this payment was routed through one) so the
             // account balance stays accurate — without touching or deleting the original entry.
+            // Receipt numbers can repeat, so also match the deposit's amount, date and account.
             $deposit = BankTransaction::query()
                 ->where('reference_no', $payment->receipt_no)
                 ->where('type', 'Deposit')
+                ->where('amount', $payment->amount)
+                ->whereDate('date', $payment->payment_date)
+                ->when(FeePayment::hasBankAccountColumn() && $payment->bank_account_id, fn ($q) => $q->where('bank_account_id', $payment->bank_account_id))
                 ->first();
             if ($deposit) {
                 BankTransaction::create([
