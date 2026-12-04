@@ -183,6 +183,7 @@
                                     <input v-model.number="transport.fee" type="number" min="0" step="0.01" class="form-input" placeholder="0" @input="onTransportPaidInput" />
                                 </div>
                                 <p v-if="transportDue > 0" class="text-xs sm:col-span-2" :class="lineNote(transportLine).cls">{{ lineNote(transportLine).text }}</p>
+                                <p v-if="transportConcession > 0" class="text-xs text-sky-600 sm:col-span-2 dark:text-sky-400">Includes concession ₹{{ money(transportConcession) }} from Fee Settings › Discounts</p>
                             </div>
                         </div>
 
@@ -213,7 +214,7 @@
                                         <span>
                                             <span class="block text-sm font-medium text-slate-800 dark:text-slate-100">{{ item.fee_head_name }}</span>
                                             <span class="text-xs text-slate-400">{{ frequencyLabel(item.frequency) }}<template v-if="item.months?.length"> ({{ monthsLabel(item.months) }})</template> · ₹{{ money(item.amount) }}</span>
-                                            <span class="mt-0.5 block text-xs text-amber-600">{{ feeStatusLabel(item) }}</span>
+                                            <span class="mt-0.5 block text-xs" :class="feeStatusClass(item)">{{ feeStatusLabel(item) }}</span>
                                         </span>
                                     </label>
                                     <div class="flex flex-col items-start gap-1 sm:items-end">
@@ -244,6 +245,7 @@
                                             </div>
                                         </div>
                                         <p v-if="selectedHeadIds.includes(item.fee_head_id)" class="text-xs" :class="lineNote(headLine(item)).cls">{{ lineNote(headLine(item)).text }}</p>
+                                        <p v-if="selectedHeadIds.includes(item.fee_head_id) && headConcession(item) > 0" class="text-xs text-sky-600 dark:text-sky-400">Includes concession ₹{{ money(headConcession(item)) }} from Fee Settings › Discounts</p>
                                     </div>
                                 </div>
                             </div>
@@ -1163,6 +1165,34 @@ const transport = reactive({
 // received, so a discount / month change never overwrites them; the others follow
 // payable after discount automatically.
 const paidEdited = reactive(new Set());
+// Discount boxes the user typed into — concession pre-fill leaves those alone.
+const discountEdited = reactive(new Set());
+
+/**
+ * Concession (Fee Settings › Discounts / FEES DISCOUNT) for one fee head over the months being paid,
+ * from the server (same allocation as Fee Due). Annual / one-time heads use their "annual" slot.
+ */
+function concessionFor(headId, months, annual = false) {
+    const byMonth = due.value?.concession_by_head_month?.[String(headId)] || {};
+    if (annual) return round2(Number(byMonth.annual) || 0);
+    return round2(months.reduce((sum, m) => sum + (Number(byMonth[m]) || 0), 0));
+}
+function headConcession(item) {
+    const freq = feeFrequency(item);
+    const months = chargeMonthsFor(item, feeOnly(unpaidSelectedMonths()));
+    return Math.min(concessionFor(item.fee_head_id, months, freq === 'annual' || freq === 'one_time'), feeBase(item));
+}
+const transportConcession = computed(() => (transportHeadId.value
+    ? Math.min(concessionFor(transportHeadId.value, transportBillableMonths(unpaidSelectedMonths())), transportDue.value)
+    : 0));
+/** Pre-fill Discount boxes with the concession for the selected months (unless typed by the user). */
+function applyConcessions() {
+    for (const item of due.value?.breakdown || []) {
+        if (discountEdited.has(item.fee_head_id)) continue;
+        discounts[item.fee_head_id] = selectedHeadIds.value.includes(item.fee_head_id) ? headConcession(item) : 0;
+    }
+    if (!discountEdited.has('transport')) transport.discount = transport.apply ? transportConcession.value : 0;
+}
 const transportHeadId = ref(null);
 const transportFeeStartMonth = ref(null);
 // People > Students Fee Months / Transport Fee Months as Y-m keys for the picker (null = not loaded, old start rule).
@@ -1449,12 +1479,14 @@ const receivedOverall = ref(null);
 
 /** Re-fill every Paid box the user hasn't typed into (a discount on one line moves the overall split). */
 function resyncAllPaid() {
+    applyConcessions();
     chargeableBreakdown.value.forEach((item) => syncFeePaid(item));
     syncTransportPaid();
     if (receivedOverall.value != null) spreadReceived(receivedOverall.value);
 }
 
 function onDiscountInput(item) {
+    discountEdited.add(item.fee_head_id);
     clampInput(discounts, item.fee_head_id);
     resyncAllPaid();
 }
@@ -1467,6 +1499,7 @@ function onFineInput() {
     clampInput(fineAmount, 'value');
 }
 function onTransportDiscountInput() {
+    discountEdited.add('transport');
     clampInput(transport, 'discount');
     resyncAllPaid();
 }
@@ -1608,6 +1641,10 @@ function feeBase(item) {
 
 function feeStatusLabel(item) {
     const base = feeBase(item);
+    // What is really owed: the fee left after earlier payments, minus the student's concession
+    // (Fee Settings › Discounts) — a fee the concession fully covers is not "due".
+    const concession = headConcession(item);
+    const owed = round2(Math.max(0, base - concession));
     const paidNow = amt(amounts[item.fee_head_id]);
     const discNow = amt(discounts[item.fee_head_id]);
     const dueAmt = Math.max(0, base - discNow - paidNow);
@@ -1615,14 +1652,22 @@ function feeStatusLabel(item) {
     const prior = (freq === 'annual' || freq === 'one_time')
         ? alreadyPaidForHead(item)
         : unpaidSelectedMonths().reduce((sum, m) => sum + alreadyPaidForHeadMonth(item, m), 0);
+    const conc = concession > 0 ? ` after concession ₹${money(concession)}` : '';
 
     if (base <= 0.0001) return 'Settled';
+    if (owed <= 0.0001) return `No due — covered by concession ₹${money(concession)}`;
     if (dueAmt <= 0.0001) {
-        if (prior > 0) return `Collecting remaining ₹${money(base)}`;
-        return `Due ₹${money(base)}`;
+        if (prior > 0) return `Collecting remaining ₹${money(owed)}${conc}`;
+        return `Due ₹${money(owed)}${conc}`;
     }
     if (prior > 0) return `Due ₹${money(dueAmt)} (already paid ₹${money(prior)})`;
     return `Due ₹${money(dueAmt)}`;
+}
+/** Colour of the status line: blue when the concession covers the fee, amber while something is owed. */
+function feeStatusClass(item) {
+    return feeBase(item) > 0.0001 && feeBase(item) - headConcession(item) <= 0.0001
+        ? 'text-sky-600 dark:text-sky-400'
+        : 'text-amber-600';
 }
 
 const chargeableBreakdown = computed(() =>
@@ -2263,6 +2308,7 @@ function refreshSelectedAmounts() {
     if (!sameIdSet(selectedHeadIds.value, nextIds)) {
         selectedHeadIds.value = nextIds;
     }
+    applyConcessions();
     for (const item of due.value?.breakdown || []) {
         if (!chargeableSet.has(item.fee_head_id) || !selectedHeadIds.value.includes(item.fee_head_id)) {
             amounts[item.fee_head_id] = 0;
@@ -2271,6 +2317,7 @@ function refreshSelectedAmounts() {
         }
         syncFeePaid(item);
     }
+    syncTransportPaid();
 }
 
 async function loadLookups() {
@@ -2443,6 +2490,7 @@ async function selectStudent(s) {
             discounts[item.fee_head_id] = 0;
             amounts[item.fee_head_id] = 0;
         });
+        discountEdited.clear();
         // Default: first unpaid month in current session (else first unpaid anywhere).
         const currMonths = feeMeta.value?.current_session?.months || [];
         const allMonths = monthBlocks.value.flatMap((b) => b.months.map((m) => m.key));

@@ -292,6 +292,23 @@ class FeePaymentController extends Controller
             ['description' => 'School transport fee']
         );
 
+        // Concession (Fee Settings › Discounts / FEES DISCOUNT) still unused, per head and month,
+        // worked out over the whole session the same way Fee Due does — so the Fee Receipt can
+        // pre-fill each line's Discount for the months being paid. Annual/one-time heads: 'annual'.
+        $concessionByHeadMonth = [];
+        if ($session) {
+            $allKeys = $balance->filterMonthsFromFeeStart($student, array_column($session->months(), 'key'));
+            $whole = $balance->remainingForMonths($student, $session, $allKeys, $calc, $paidByHead);
+            foreach ($whole['discount_details'] ?? [] as $d) {
+                if (($d['source'] ?? '') !== 'concession') {
+                    continue;
+                }
+                $h = (string) $d['fee_head_id'];
+                $m = $d['month'] ?? 'annual';
+                $concessionByHeadMonth[$h][$m] = round(($concessionByHeadMonth[$h][$m] ?? 0) + (float) $d['amount'], 2);
+            }
+        }
+
         // Fee Months / Transport Fee Months (People > Students) for every month the Fee Receipt /
         // Pay Fee month picker shows (previous, current and next session).
         $pickerKeys = collect(AcademicSession::neighbors($session))->filter()
@@ -311,6 +328,7 @@ class FeePaymentController extends Controller
             'paid_by_head_discount' => $paidByHead['discounts'],
             'paid_by_head_month' => $paidByHead['by_month'],
             'paid_by_head_month_discount' => $paidByHead['discount_by_month'],
+            'concession_by_head_month' => (object) $concessionByHeadMonth,
             'transport_head_id' => $transportHead->id,
             'fee_start_month' => $balance->feeStartKey($student),
             'transport_fee_start_month' => $balance->transportFareAndHead($student)[2] ?? null,
