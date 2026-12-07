@@ -224,15 +224,13 @@ class FeePayment extends Model
      * on, never back. A number already held — also as an imported "4482/26-27" — is passed over,
      * so the result is never a duplicate at the time of the call. Save through
      * createWithAutoReceiptNo() to also survive two receipts saved at once.
-     *
-     * @param  int  $skip  extra steps past the highest number (retry after a clash)
      */
-    public static function nextReceiptNo(?AcademicSession $session = null, int $skip = 0): string
+    public static function nextReceiptNo(?AcademicSession $session = null): string
     {
         $lastNo = \Illuminate\Support\Facades\Schema::hasColumn('erp_fee_settings', 'receipt_last_no')
             ? (int) ErpFeeSetting::current()->receipt_last_no
             : 0;
-        $seq = max($lastNo, static::highestPlainReceiptNo()) + 1 + max(0, $skip);
+        $seq = max($lastNo, static::highestPlainReceiptNo()) + 1;
         while (static::query()->where('receipt_no', (string) $seq)->orWhere('receipt_no', 'like', $seq.'/%')->exists()) {
             $seq++;
         }
@@ -254,18 +252,36 @@ class FeePayment extends Model
     }
 
     /**
-     * Create a fee payment with the next automatic receipt no. If another receipt took the same
-     * number in the meantime (receipt_no is unique), take the following number and try again.
+     * Create a fee payment with the next automatic receipt no. receipt_no is not unique (a typed
+     * number may repeat), so a named database lock makes simultaneous saves take turns. Inside a
+     * transaction the lock is held until it ends — the next save must see this row committed.
      */
     public static function createWithAutoReceiptNo(array $attributes, ?AcademicSession $session = null): self
     {
-        for ($attempt = 0; ; $attempt++) {
-            try {
-                return static::create(['receipt_no' => static::nextReceiptNo($session, $attempt)] + $attributes);
-            } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
-                if ($attempt >= 4) {
-                    throw $e;
-                }
+        $db = (new static)->getConnection();
+        $lock = 'fee-receipt-no:'.md5((string) $db->getDatabaseName());
+        if ((int) ($db->selectOne('SELECT GET_LOCK(?, 10) AS ok', [$lock], false)->ok ?? 0) !== 1) {
+            throw new \RuntimeException('Another receipt is being saved. Please try again.');
+        }
+        $release = static fn () => $db->selectOne('SELECT RELEASE_LOCK(?) AS ok', [$lock], false);
+
+        $inTransaction = $db->transactionLevel() > 0;
+        if ($inTransaction) {
+            $db->afterCommit($release);
+            $db->afterRollBack($release);
+        }
+
+        try {
+            $no = (int) static::nextReceiptNo($session);
+            // A locking read sees rows committed after this transaction's snapshot was taken.
+            while (static::query()->where('receipt_no', (string) $no)->lockForUpdate()->first(['id'])) {
+                $no++;
+            }
+
+            return static::create(['receipt_no' => (string) $no] + $attributes);
+        } finally {
+            if (! $inTransaction) {
+                $release();
             }
         }
     }

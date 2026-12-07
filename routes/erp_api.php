@@ -447,7 +447,6 @@ Route::prefix('fee-management')->name('fee-management.')->group(function () {
     Route::middleware('erp.permission:fee-management.fee-structure.delete')->delete('structures/{plan}', [ErpFeeStructureController::class, 'destroy'])->name('structures.destroy');
 
     Route::middleware('erp.permission:fee-management.pay-fee.create')->post('payments', [FeePaymentController::class, 'store'])->name('payments.store');
-    Route::middleware('erp.permission:fee-management.fee-receipt.edit')->post('payments/{payment}/edit-otp', [FeePaymentController::class, 'requestEditOtp'])->middleware('throttle:6,1')->name('payments.edit-otp');
     Route::middleware('erp.permission:fee-management.fee-receipt.edit')->patch('payments/{payment}', [FeePaymentController::class, 'update'])->name('payments.update');
     Route::middleware('erp.permission:fee-management.fee-receipt.rollback')->group(function () {
         Route::post('payments/{payment}/refund', [FeePaymentController::class, 'refund'])->name('payments.refund');
