@@ -26,7 +26,8 @@ use ZipArchive;
  * Exports marks in the same "wide" marksheet shape that ClassTermMarksImportController's
  * new-format import reads: one MARKSHEET sheet covering every class, with Adm. No./Name/
  * Class/Roll No + a per-subject block of PT1/NB1/SEA1/TOT(20)/HY-or-ANNU(80)/TOT(100)
- * columns, plus a GRADE sheet for co-scholastic grades.
+ * columns, plus a GRADE sheet for co-scholastic grades. exam_ids[] limits it to the chosen
+ * exams: only their columns are written (the import reads whichever columns are there).
  */
 class ClassTermMarksExportController extends Controller
 {
@@ -46,6 +47,42 @@ class ClassTermMarksExportController extends Controller
         '8' => '8th',
     ];
 
+    /** Exams (by term, with how many marks each has) and classes to choose from on the export screen. */
+    public function options(Request $request)
+    {
+        $session = $this->resolveSession($request, null);
+        if (! $session) {
+            return response()->json(['session' => null, 'terms' => [], 'classes' => []]);
+        }
+
+        $exams = Exam::query()->where('academic_session_id', $session->id)->orderBy('sort_order')->orderBy('id')->get();
+        $counts = Mark::query()
+            ->join('exam_schedules', 'exam_schedules.id', '=', 'marks.exam_schedule_id')
+            ->whereIn('exam_schedules.exam_id', $exams->pluck('id'))
+            ->groupBy('exam_schedules.exam_id')
+            ->selectRaw('exam_schedules.exam_id, COUNT(*) as total')
+            ->pluck('total', 'exam_id');
+
+        $terms = [];
+        foreach ([1, 2] as $termNo) {
+            $list = collect($this->termComponents($session, $termNo, $exams->pluck('id')->all()))
+                ->map(fn (array $c) => [
+                    'id' => $c['exam']->id,
+                    'name' => $c['exam']->name,
+                    'marks' => (int) ($counts[$c['exam']->id] ?? 0),
+                ])->values();
+            if ($list->isNotEmpty()) {
+                $terms[] = ['term' => $termNo, 'exams' => $list];
+            }
+        }
+
+        return response()->json([
+            'session' => ['id' => $session->id, 'name' => $session->name],
+            'terms' => $terms,
+            'classes' => SchoolClass::query()->orderBy('sort_order')->orderBy('id')->get(['id', 'name']),
+        ]);
+    }
+
     public function download(Request $request): StreamedResponse
     {
         @set_time_limit(300);
@@ -55,13 +92,12 @@ class ClassTermMarksExportController extends Controller
             'academic_session_id' => 'nullable|integer|exists:academic_sessions,id',
             'school_class_id' => 'nullable|integer|exists:school_classes,id',
             'term' => 'nullable|integer|in:1,2',
+            'exam_ids' => 'nullable|array',
+            'exam_ids.*' => 'integer',
+            'grades' => 'nullable|boolean',
         ]);
 
-        // Default to the Academic Session picked in the header ("All Sessions" → current session).
-        $session = isset($data['academic_session_id'])
-            ? AcademicSession::query()->findOrFail($data['academic_session_id'])
-            : AcademicSession::fromRequest($request, true)
-                ?? AcademicSession::query()->orderByDesc('id')->first();
+        $session = $this->resolveSession($request, $data['academic_session_id'] ?? null);
 
         if (! $session) {
             abort(422, 'No academic session found.');
@@ -79,13 +115,24 @@ class ClassTermMarksExportController extends Controller
         $sessionLabel = $this->sessionShortLabel($session);
         $classToken = isset($data['school_class_id']) ? $this->classToken($classes->first()->name) : 'ALL-CLASSES';
 
+        // No exams chosen = the full marksheet of every term.
+        $examIds = isset($data['exam_ids']) ? array_map('intval', $data['exam_ids']) : null;
+        $withGrades = (bool) ($data['grades'] ?? true);
+
         $files = [];
         foreach ($terms as $termNo) {
-            $spreadsheet = $this->buildWideMarksheetWorkbook($session, $classes, $termNo, $classToken);
+            $components = $this->termComponents($session, $termNo, $examIds);
+            if ($examIds !== null && $components === []) {
+                continue;
+            }
+            $spreadsheet = $this->buildWideMarksheetWorkbook($session, $classes, $termNo, $classToken, $components, $examIds !== null, $withGrades);
             if ($spreadsheet === null) {
                 continue;
             }
-            $filename = sprintf('MARKSHEET_%s_TERM-%d_%s.xlsx', $classToken, $termNo, $sessionLabel);
+            // "TERM-n" and the session are read back by the import; a part export also names its exams.
+            $all = count(array_intersect(['pt', 'nb', 'sea', 'board'], array_keys($components))) === 4;
+            $part = $examIds === null || $all ? '' : '_'.mb_substr(implode('_', array_column($components, 'token')), 0, 60);
+            $filename = sprintf('MARKSHEET_%s_TERM-%d%s_%s.xlsx', $classToken, $termNo, $part, $sessionLabel);
             $tmp = tempnam(sys_get_temp_dir(), 'marks_exp_');
             \App\Support\ExcelBorders::applyThinGrid($spreadsheet);
             (new Xlsx($spreadsheet))->save($tmp);
@@ -94,7 +141,7 @@ class ClassTermMarksExportController extends Controller
         }
 
         if ($files === []) {
-            abort(422, 'No exam marks found to export for the selected session/class/term.');
+            abort(422, 'Nothing to export — no students in this class, or the chosen exams are not in this session.');
         }
 
         $userId = Auth::guard('erp')->id();
@@ -150,39 +197,109 @@ class ClassTermMarksExportController extends Controller
         ]);
     }
 
+    /** The given session, else the one picked in the header ("All Sessions" → current session). */
+    private function resolveSession(Request $request, ?int $id): ?AcademicSession
+    {
+        return $id
+            ? AcademicSession::query()->findOrFail($id)
+            : AcademicSession::fromRequest($request, true) ?? AcademicSession::query()->orderByDesc('id')->first();
+    }
+
+    /**
+     * The exams that make up a term's marksheet, in column order: PT, NB, SEA, HY/ANNU and — only
+     * when asked for by id — any other exam of that term (no term set = Term 1).
+     *
+     * @param  list<int>|null  $examIds  null = the standard exams
+     * @return array<string, array{exam: Exam, label: string, max: float, token: string}>
+     */
+    private function termComponents(AcademicSession $session, int $termNo, ?array $examIds): array
+    {
+        $board = $termNo === 2 ? 'ANNU' : 'HY';
+        $standard = fn (int $n) => [
+            'pt' => $this->findExam($session, 'pt', $n, 'PT-'.$n),
+            'nb' => $this->findExam($session, 'nb', $n, 'NB-'.$n),
+            'sea' => $this->findExam($session, 'sea', $n, 'SEA-'.$n),
+            'board' => $this->findExam($session, $n === 2 ? 'annual' : 'hy', $n, $n === 2 ? 'ANNU' : 'HY'),
+        ];
+        $meta = [
+            'pt' => ['PT'.$termNo, 10.0, 'PT-'.$termNo],
+            'nb' => ['NB'.$termNo, 5.0, 'NB-'.$termNo],
+            'sea' => ['SEA'.$termNo, 5.0, 'SEA-'.$termNo],
+            'board' => [$board, 80.0, $board],
+        ];
+
+        $out = [];
+        foreach ($standard($termNo) as $key => $exam) {
+            if ($exam && ($examIds === null || in_array((int) $exam->id, $examIds, true))) {
+                [$label, $max, $token] = $meta[$key];
+                $out[$key] = compact('exam', 'label', 'max', 'token');
+            }
+        }
+        if ($examIds === null) {
+            return $out;
+        }
+
+        $known = collect($standard(1))->merge(collect($standard(2))->values())->filter()->pluck('id')->all();
+        $others = Exam::query()->with('academicTerm:id,name,sort_order')
+            ->where('academic_session_id', $session->id)
+            ->whereIn('id', $examIds)->whereNotIn('id', $known)
+            ->orderBy('sort_order')->orderBy('id')->get();
+        foreach ($others as $exam) {
+            $term = $exam->academicTerm;
+            $isTerm2 = $term && (preg_match('/^\s*t(?:erm)?[\s-]*(?:2|ii)\b/i', (string) $term->name) || (int) $term->sort_order === 2);
+            if (($isTerm2 ? 2 : 1) === $termNo) {
+                $out['exam-'.$exam->id] = [
+                    'exam' => $exam,
+                    'label' => (string) $exam->name,
+                    'max' => (float) ($exam->max_marks ?: $exam->total_marks ?: 100),
+                    'token' => trim(preg_replace('/[^A-Za-z0-9]+/', '-', (string) $exam->name) ?? '', '-') ?: 'EXAM',
+                ];
+            }
+        }
+
+        return $out;
+    }
+
     /**
      * @param  \Illuminate\Support\Collection<int, SchoolClass>  $classes
+     * @param  array<string, array{exam: Exam, label: string, max: float, token: string}>  $components
+     * @param  bool  $chosenOnly  write only $components' columns (else the full PT/NB/SEA/HY block)
      */
-    private function buildWideMarksheetWorkbook(AcademicSession $session, $classes, int $termNo, string $classToken): ?Spreadsheet
+    private function buildWideMarksheetWorkbook(AcademicSession $session, $classes, int $termNo, string $classToken, array $components, bool $chosenOnly, bool $withGrades): ?Spreadsheet
     {
-        $boardKind = $termNo === 2 ? 'annual' : 'hy';
         $boardLabel = $termNo === 2 ? 'ANNU' : 'HY';
+        if (! $chosenOnly) {
+            // Full layout keeps a column for every part, even one whose exam isn't created yet.
+            $blank = ['pt' => ['PT'.$termNo, 10.0], 'nb' => ['NB'.$termNo, 5.0], 'sea' => ['SEA'.$termNo, 5.0], 'board' => [$boardLabel, 80.0]];
+            $components = array_map(fn ($k) => $components[$k] ?? ['exam' => null, 'label' => $blank[$k][0], 'max' => $blank[$k][1]], array_combine(array_keys($blank), array_keys($blank)));
+        }
+        // A total is written only when every part of it is in the sheet.
+        $hasTot20 = isset($components['pt'], $components['nb'], $components['sea']);
+        $hasTot100 = $hasTot20 && isset($components['board']);
 
-        $pt = $this->findExam($session, 'pt', $termNo, 'PT-'.$termNo);
-        $nb = $this->findExam($session, 'nb', $termNo, 'NB-'.$termNo);
-        $sea = $this->findExam($session, 'sea', $termNo, 'SEA-'.$termNo);
-        $board = $this->findExam($session, $boardKind, $termNo, $boardLabel);
-
-        $examIds = array_values(array_filter([$pt?->id, $nb?->id, $sea?->id, $board?->id]));
+        $examIds = array_values(array_filter(array_map(fn ($c) => $c['exam']?->id, $components)));
         $classIds = $classes->pluck('id')->all();
 
         $scheduleIndex = [];
+        $maxIndex = [];
         $subjectsById = [];
-        if ($examIds !== []) {
-            $schedules = ExamSchedule::query()
-                ->with('subject:id,name')
-                ->whereIn('exam_id', $examIds)
-                ->whereIn('school_class_id', $classIds)
-                ->get();
-
-            foreach ($schedules as $sc) {
-                if (! $sc->subject) {
-                    continue;
-                }
-                $scheduleIndex[$sc->exam_id][$sc->school_class_id][$sc->subject_id] = $sc->id;
-                $subjectsById[$sc->subject_id] = $sc->subject;
+        // Every exam of the session: one not set up yet for a class borrows another exam's subjects.
+        $schedules = ExamSchedule::query()
+            ->with('subject:id,name')
+            ->whereHas('exam', fn ($q) => $q->where('academic_session_id', $session->id))
+            ->whereIn('school_class_id', $classIds)
+            ->get();
+        foreach ($schedules as $sc) {
+            if (! $sc->subject) {
+                continue;
             }
+            if (in_array($sc->exam_id, $examIds)) {
+                $scheduleIndex[$sc->exam_id][$sc->school_class_id][$sc->subject_id] = $sc->id;
+            }
+            $maxIndex[$sc->exam_id][$sc->school_class_id][$sc->subject_id] = (float) $sc->max_marks;
+            $subjectsById[$sc->subject_id] = $sc->subject;
         }
+        $otherTerm = $this->termComponents($session, $termNo === 2 ? 1 : 2, null);
 
         $allStudents = $this->studentsInSession($session, $classes);
 
@@ -209,11 +326,6 @@ class ClassTermMarksExportController extends Controller
             }
         }
 
-        $ptLabel = $termNo === 2 ? 'PT2' : 'PT1';
-        $nbLabel = $termNo === 2 ? 'NB2' : 'NB1';
-        $seaLabel = $termNo === 2 ? 'SEA2' : 'SEA1';
-        $components = ["{$ptLabel} (10)", "{$nbLabel} (05)", "{$seaLabel} (05)", 'TOT (20)', "{$boardLabel} (80)", 'TOT (100)'];
-
         $sessionLabel = $this->sessionShortLabel($session);
         $spreadsheet = new Spreadsheet();
         $spreadsheet->removeSheetByIndex(0);
@@ -228,23 +340,16 @@ class ClassTermMarksExportController extends Controller
             if ($classStudents->isEmpty()) {
                 continue;
             }
-            $orderedStudents = $orderedStudents->concat($classStudents);
 
-            // Only subjects that actually have an exam schedule for THIS class — Nursery's
-            // Arab-Deen/Drawing differ from Class 6's Science/S. St, matching how the source
-            // workbook gives each class tab its own subject columns.
-            $classSubjects = collect();
-            foreach ([$pt, $nb, $sea, $board] as $exam) {
-                if (! $exam) {
-                    continue;
-                }
-                foreach (array_keys($scheduleIndex[$exam->id][$class->id] ?? []) as $subjectId) {
-                    if (isset($subjectsById[$subjectId]) && ! $classSubjects->has($subjectId)) {
-                        $classSubjects->put($subjectId, $subjectsById[$subjectId]);
-                    }
-                }
+            // Each class has its own subjects (Nursery's Arab-Deen/Drawing differ from Class 6's
+            // Science/S. St), matching how the source workbook gives each class tab its own columns.
+            $plan = [];
+            foreach ($components as $key => ['exam' => $exam]) {
+                $plan[$key] = $this->examSubjects($class, $exam, $otherTerm[$key]['exam'] ?? null, $maxIndex, $subjectsById);
             }
-            $classSubjects = $classSubjects->sortBy('id')->values();
+            $classSubjects = collect($plan)->flatMap(fn (array $p) => array_keys($p))->unique()
+                ->map(fn ($id) => $subjectsById[$id])->sortBy('id')->values();
+            $orderedStudents = $orderedStudents->concat($classStudents);
 
             $sheet = $spreadsheet->createSheet();
             $sheet->setTitle($this->classSheetTitle($class->name));
@@ -261,16 +366,28 @@ class ClassTermMarksExportController extends Controller
 
             $col = 5;
             foreach ($classSubjects as $subject) {
+                // Each subject's own maximum (Drawing's HY is out of 50, not 80) — the import saves it back.
+                $max = [];
+                foreach ($components as $key => $component) {
+                    $max[$key] = ($plan[$key][$subject->id] ?? 0) ?: $component['max'];
+                }
+                $labels = $this->blockValues(
+                    array_map(fn ($c, $m) => $c['label'].' ('.$this->maxLabel($m).')', $components, $max),
+                    array_keys($components),
+                    $hasTot20 ? 'TOT ('.$this->maxLabel($max['pt'] + $max['nb'] + $max['sea']).')' : null,
+                    $hasTot100 ? 'TOT ('.$this->maxLabel($max['pt'] + $max['nb'] + $max['sea'] + $max['board']).')' : null,
+                    $hasTot20, $hasTot100
+                );
                 $startLetter = Coordinate::stringFromColumnIndex($col);
-                $endLetter = Coordinate::stringFromColumnIndex($col + count($components) - 1);
+                $endLetter = Coordinate::stringFromColumnIndex($col + count($labels) - 1);
                 $sheet->setCellValue($startLetter.'1', $subject->name);
                 $sheet->mergeCells("{$startLetter}1:{$endLetter}1");
                 $c = $col;
-                foreach ($components as $label) {
+                foreach ($labels as $label) {
                     $sheet->setCellValue(Coordinate::stringFromColumnIndex($c).'2', $label);
                     $c++;
                 }
-                $col += count($components);
+                $col += count($labels);
             }
             $lastCol = Coordinate::stringFromColumnIndex(max($col - 1, 4));
             $sheet->getStyle("A1:{$lastCol}2")->getFont()->setBold(true);
@@ -278,27 +395,31 @@ class ClassTermMarksExportController extends Controller
 
             $row = 3;
             foreach ($classStudents as $student) {
-                $values = [$student->admission_no, $student->name, $student->schoolClass?->name, $student->roll_no];
+                $values = [$student->admission_no, $student->name, $student->schoolClass?->name, $student->roll_no ?: null];
 
                 foreach ($classSubjects as $subject) {
-                    $ptVal = $this->markCellValue($marksByStudent, $student->id, $scheduleIndex[$pt?->id][$class->id][$subject->id] ?? null);
-                    $nbVal = $this->markCellValue($marksByStudent, $student->id, $scheduleIndex[$nb?->id][$class->id][$subject->id] ?? null);
-                    $seaVal = $this->markCellValue($marksByStudent, $student->id, $scheduleIndex[$sea?->id][$class->id][$subject->id] ?? null);
-                    $boardVal = $this->markCellValue($marksByStudent, $student->id, $scheduleIndex[$board?->id][$class->id][$subject->id] ?? null);
+                    $marks = array_map(
+                        fn ($c) => $this->markCellValue($marksByStudent, $student->id, $scheduleIndex[$c['exam']?->id][$class->id][$subject->id] ?? null),
+                        $components
+                    );
+                    $tot20 = $hasTot20 ? $this->sumNumeric([$marks['pt'], $marks['nb'], $marks['sea']]) : null;
+                    $tot100 = $hasTot100 ? $this->sumNumeric([$tot20, $marks['board']]) : null;
 
-                    $tot20 = $this->sumNumeric([$ptVal, $nbVal, $seaVal]);
-                    $tot100 = $this->sumNumeric([$tot20, $boardVal]);
-
-                    array_push($values, $ptVal, $nbVal, $seaVal, $tot20, $boardVal, $tot100);
+                    array_push($values, ...$this->blockValues(array_values($marks), array_keys($components), $tot20, $tot100, $hasTot20, $hasTot100));
                 }
 
-                $sheet->fromArray($values, null, "A{$row}");
+                $sheet->fromArray($values, null, "A{$row}", true);
                 $row++;
             }
         }
 
         if ($sheetIndex === 0) {
             return null;
+        }
+        if (! $withGrades) {
+            $spreadsheet->setActiveSheetIndex(0);
+
+            return $spreadsheet;
         }
 
         $term = AcademicTerm::query()
@@ -372,6 +493,63 @@ class ClassTermMarksExportController extends Controller
 
             return $student;
         })->filter()->values();
+    }
+
+    /**
+     * Subjects (id → maximum, 0 = the exam's usual one) an exam has for a class. Not set up yet:
+     * those of the same exam in the other term (PT-2 ← PT-1, Annual ← Half Yearly), else of any
+     * exam this session, else the class's own subjects — so the sheet is ready to fill in.
+     *
+     * @param  array<int, array<int, array<int, float>>>  $maxIndex  exam → class → subject → maximum
+     * @param  array<int, \App\Models\Subject>  $subjectsById
+     * @return array<int, float>
+     */
+    private function examSubjects(SchoolClass $class, ?Exam $exam, ?Exam $counterpart, array $maxIndex, array &$subjectsById): array
+    {
+        foreach ([$exam, $counterpart] as $source) {
+            if ($source && ! empty($maxIndex[$source->id][$class->id])) {
+                return $maxIndex[$source->id][$class->id];
+            }
+        }
+
+        $ids = collect($maxIndex)->flatMap(fn (array $byClass) => array_keys($byClass[$class->id] ?? []))->unique();
+        if ($ids->isEmpty()) {
+            foreach ($class->subjects as $subject) {
+                $subjectsById[$subject->id] ??= $subject;
+                $ids->push($subject->id);
+            }
+        }
+
+        return $ids->mapWithKeys(fn ($id) => [$id => 0.0])->all();
+    }
+
+    /**
+     * One subject's cells in column order: PT, NB, SEA, TOT (20), HY/ANNU, TOT (100), other exams.
+     *
+     * @param  list<mixed>  $cells  one per component
+     * @param  list<string>  $keys  component keys, same order
+     * @return list<mixed>
+     */
+    private function blockValues(array $cells, array $keys, $tot20, $tot100, bool $hasTot20, bool $hasTot100): array
+    {
+        $out = [];
+        foreach ($keys as $i => $key) {
+            $out[] = $cells[$i];
+            if ($key === 'sea' && $hasTot20) {
+                $out[] = $tot20;
+            }
+            if ($key === 'board' && $hasTot100) {
+                $out[] = $tot100;
+            }
+        }
+
+        return $out;
+    }
+
+    /** 5 → "05", 80 → "80", 12.5 → "12.5" (how the school's marksheet writes maximums). */
+    private function maxLabel(float $max): string
+    {
+        return floor($max) === $max ? sprintf('%02d', $max) : rtrim(rtrim(number_format($max, 2, '.', ''), '0'), '.');
     }
 
     /** "Nursery" -> "NUR" (matching the client's per-class sheet tabs); other classes keep their own name (LKG/UKG/1-8). */

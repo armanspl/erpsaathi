@@ -13,6 +13,7 @@ use App\Models\Mark;
 use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Subject;
+use App\Support\AcademicsCache;
 use App\Services\SpreadsheetImportReader;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -36,6 +37,7 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
  * GRADE is never stored as an exam. TEST-1/TEST-2 are calculated later (PT+NB+SEA).
  * "Ab" cells are stored as absent (not zero). Blank cells are skipped.
  * Re-import upserts by session+exam+class+student+subject.
+ * A class's sheet also adds its subjects to the class (Classes & Sections), even with no marks yet.
  */
 class ClassTermMarksImportController extends Controller
 {
@@ -136,6 +138,8 @@ class ClassTermMarksImportController extends Controller
         // PT1/NB1/SEA1/TOT(20)/HY-or-ANNU(80)/TOT(100) columns. Detected from actual header
         // content (not sheet title), since these sheets are titled e.g. "NUR-8 (2)".
         $wideSheetInfo = [];
+        $notes = []; // heading to check → sheets it is in
+        $fileTerm = $this->detectWorkbookTerm($filename, []);
         foreach ($sheetNames as $title) {
             if ($this->sheetKind($title)['kind'] === 'grade') {
                 continue;
@@ -150,7 +154,8 @@ class ClassTermMarksImportController extends Controller
             }
             $subjectRow = $this->readHeaderRow($sheet, $headerRow);
             $componentRow = $this->readHeaderRow($sheet, $headerRow + 1);
-            $blocks = $this->buildWideSubjectBlocks($subjectRow, $componentRow);
+            $sheetNotes = [];
+            $blocks = $this->buildWideSubjectBlocks($subjectRow, $componentRow, $fileTerm, $sheetNotes);
             if ($blocks === []) {
                 continue;
             }
@@ -165,6 +170,9 @@ class ClassTermMarksImportController extends Controller
                 'adm_col' => $admCol,
                 'class_col' => $classCol,
             ];
+            foreach ($sheetNotes as $note) {
+                $notes[$note][] = $title;
+            }
         }
         $hasWideSheets = $wideSheetInfo !== [];
 
@@ -266,12 +274,13 @@ class ClassTermMarksImportController extends Controller
         $marksBuffer = [];
         $sheetStats = [];
         $examsTouched = [];
+        $classSubjects = []; // class id → subject ids found in its sheet
 
         DB::transaction(function () use (
             $spreadsheet, $dataSheets, $filename, $class, $session, $term, $workbookTerm, $fallbackMax, $studentsByAdm,
             $wideSheetInfo, $hasWideSheets,
             &$total, &$success, &$failed, &$marksWritten, &$gradesWritten, &$failedRowsResponse, &$failedRowsBuffer,
-            &$failedLogsBuffer, &$marksBuffer, &$sheetStats, &$examsTouched, $log, $now
+            &$failedLogsBuffer, &$marksBuffer, &$sheetStats, &$examsTouched, &$classSubjects, $log, $now
         ) {
             foreach ($dataSheets as $title) {
                 $sheet = $spreadsheet->getSheetByName($title);
@@ -309,7 +318,7 @@ class ClassTermMarksImportController extends Controller
                     $stats = $this->importWideSubjectSheet(
                         $sheet, $title, $wideSheetInfo[$title], $session, $fallbackMax, $studentsByAdm,
                         $total, $success, $failed, $marksWritten, $failedRowsResponse, $failedRowsBuffer,
-                        $failedLogsBuffer, $marksBuffer, $examsTouched, $log, $now
+                        $failedLogsBuffer, $marksBuffer, $examsTouched, $classSubjects, $log, $now
                     );
                     $sheetStats[] = $stats;
                     continue;
@@ -513,6 +522,7 @@ class ClassTermMarksImportController extends Controller
 
             $this->flushMarks($marksBuffer);
         });
+        $subjectsAdded = $this->addSubjectsToClasses($classSubjects, $now);
 
         $spreadsheet->disconnectWorksheets();
         unset($spreadsheet);
@@ -537,6 +547,7 @@ class ClassTermMarksImportController extends Controller
             'Sheets processed: '.count($sheetStats),
             'Student-rows seen: '.$total,
             'Marks cells written: '.$marksWritten,
+            $subjectsAdded !== [] ? 'Subjects added to classes: '.array_sum(array_map('count', $subjectsAdded)) : null,
             'Co-scholastic grades written: '.$gradesWritten,
             'Failed (student not found): '.$failed,
             $ignoredSheets !== [] ? 'Ignored sheets: '.implode(', ', $ignoredSheets) : null,
@@ -556,6 +567,12 @@ class ClassTermMarksImportController extends Controller
                 [$boardExam->name]
             ))),
                 'marks_written' => $marksWritten,
+                'subjects_added' => $subjectsAdded,
+                'notes' => array_map(
+                    fn (string $note, array $sheets) => (count($sheets) === 1 ? 'Sheet ' : 'Sheets ').implode(', ', $sheets).': '.$note,
+                    array_keys($notes),
+                    $notes
+                ),
                 'grades_written' => $gradesWritten,
                 'board_exam_ensured' => $boardExam->name,
                 'note' => 'GRADE sheets save as co-scholastic. Ab = absent (not zero). HY/ANNU exams are always created for the workbook term. TEST totals are calculated on the report card.',
@@ -581,16 +598,46 @@ class ClassTermMarksImportController extends Controller
     }
 
     /**
+     * Adds missing subjects to each class's list (Classes & Sections) as compulsory. A subject
+     * already on the list keeps its optional / elective setting; nothing is removed.
+     *
+     * @param  array<int, array<int, true>>  $classSubjects  class id → subject ids
+     * @return array<string, list<string>>  class name → subjects added
+     */
+    private function addSubjectsToClasses(array $classSubjects, string $now): array
+    {
+        $added = [];
+        $names = Subject::query()->pluck('name', 'id');
+        foreach (SchoolClass::query()->whereIn('id', array_keys($classSubjects))->orderBy('sort_order')->orderBy('id')->get() as $class) {
+            $missing = array_diff(array_keys($classSubjects[$class->id]), $class->subjects()->pluck('subjects.id')->all());
+            foreach ($missing as $subjectId) {
+                DB::table('class_subject')->insertOrIgnore([
+                    'school_class_id' => $class->id, 'subject_id' => $subjectId, 'created_at' => $now, 'updated_at' => $now,
+                ]);
+                $added[$class->name][] = (string) ($names[$subjectId] ?? $subjectId);
+            }
+        }
+        if ($added !== []) {
+            AcademicsCache::forget();
+        }
+
+        return $added;
+    }
+
+    /**
      * Detects/parses the new client "wide" marksheet layout: a header row with subject
      * names (row N) followed immediately by a component row (row N+1) of PT1/NB1/SEA1/
      * TOT(20)/HY-or-ANNU(80)/TOT(100) per subject. TOT columns are computed sums and are
-     * intentionally skipped — only PT1/NB1/SEA1/HY(or ANNU) carry real marks.
+     * intentionally skipped — only PT1/NB1/SEA1/HY(or ANNU) carry real marks. A sheet belongs to
+     * one term (see settleSheetTerm()).
      *
      * @param  array<int, string>  $subjectRow
      * @param  array<int, string>  $componentRow
+     * @param  int  $fileTerm  term from the file name, used when the headings are evenly split
+     * @param  list<string>  $notes  headings the user should check
      * @return list<array{subject: Subject, pt_col: ?int, pt_term: ?int, pt_max: ?float, nb_col: ?int, nb_term: ?int, nb_max: ?float, sea_col: ?int, sea_term: ?int, sea_max: ?float, board_col: ?int, board_kind: ?string, board_term: ?int, board_max: ?float}>
      */
-    private function buildWideSubjectBlocks(array $subjectRow, array $componentRow): array
+    private function buildWideSubjectBlocks(array $subjectRow, array $componentRow, int $fileTerm, array &$notes): array
     {
         $allSubjects = Subject::query()->get(['id', 'name']);
         $byLower = [];
@@ -620,12 +667,19 @@ class ClassTermMarksImportController extends Controller
 
             if ($top !== '') {
                 $subject = $this->matchSubject($top, $byLower);
+                // A new heading always ends the previous subject, so columns under a heading we
+                // don't know are never read as that subject's marks.
+                if ($current) {
+                    $blocks[] = $current;
+                    $current = null;
+                }
+                if (! $subject && preg_match('/^(pt|nb|sea)[12]$|^hy$|^annu/', $sub)) {
+                    $notes[] = 'column '.Coordinate::stringFromColumnIndex($c).' has the heading "'.$top.'", which is not a subject — it was not imported. Type the subject name there and import again.';
+                }
                 if ($subject) {
-                    if ($current) {
-                        $blocks[] = $current;
-                    }
                     $current = [
                         'subject' => $subject,
+                        'col' => $c,
                         'pt_col' => null, 'pt_term' => null, 'pt_max' => null,
                         'nb_col' => null, 'nb_term' => null, 'nb_max' => null,
                         'sea_col' => null, 'sea_term' => null, 'sea_max' => null,
@@ -679,16 +733,70 @@ class ClassTermMarksImportController extends Controller
             $blocks[] = $current;
         }
 
-        $subjectCount = count($blocks);
-        $hasBoard = false;
+        $blocks = $this->settleSheetTerm($blocks, $fileTerm, $notes);
+
+        // Any one exam column is enough: the export can hold just PT-1, say.
+        $hasMarks = collect($blocks)->contains(fn (array $b) => $b['pt_col'] || $b['nb_col'] || $b['sea_col'] || $b['board_col']);
+
+        return count($blocks) >= 2 && $hasMarks ? $blocks : [];
+    }
+
+    /**
+     * One sheet = one term. Term 2 sheets are often copied from Term 1 with a few headings left
+     * unchanged; read literally, those would overwrite Term 1 marks. So the term most PT/NB/SEA
+     * columns name applies to all of them, a leftover second copy of a subject is dropped, and an
+     * HY column in a Term 2 sheet (or ANNU in Term 1) is not imported.
+     *
+     * @param  list<array<string, mixed>>  $blocks
+     * @param  list<string>  $notes
+     * @return list<array<string, mixed>>
+     */
+    private function settleSheetTerm(array $blocks, int $fileTerm, array &$notes): array
+    {
+        $votes = [1 => 0, 2 => 0];
         foreach ($blocks as $b) {
-            if ($b['board_col']) {
-                $hasBoard = true;
-                break;
+            foreach (['pt', 'nb', 'sea'] as $kind) {
+                if ($b[$kind.'_col']) {
+                    $votes[$b[$kind.'_term']]++;
+                }
             }
         }
+        if ($votes[1] + $votes[2] === 0) {
+            return $blocks; // only HY / ANNU columns: they name their own term
+        }
+        $term = $votes[1] === $votes[2] ? $fileTerm : ($votes[2] > $votes[1] ? 2 : 1);
 
-        return ($subjectCount >= 2 && $hasBoard) ? $blocks : [];
+        $isOff = fn (array $b) => collect(['pt', 'nb', 'sea'])->contains(fn ($k) => $b[$k.'_col'] && $b[$k.'_term'] !== $term);
+        $right = collect($blocks)->reject($isOff)->filter(fn ($b) => $b['pt_col'] || $b['nb_col'] || $b['sea_col'])->map(fn ($b) => $b['subject']->id);
+
+        $out = [];
+        $skippedBoard = null;
+        foreach ($blocks as $b) {
+            $where = $b['subject']->name.' (column '.Coordinate::stringFromColumnIndex($b['col']).')';
+            if ($isOff($b)) {
+                $other = $term === 2 ? 1 : 2;
+                if ($right->contains($b['subject']->id)) {
+                    $notes[] = "{$where} is a second copy labelled PT{$other}/NB{$other}/SEA{$other} — it was not imported.";
+                    continue;
+                }
+                $notes[] = "{$where} is labelled PT{$other}/NB{$other}/SEA{$other}, but the rest of the sheet is Term {$term} — it was read as Term {$term}.";
+                foreach (['pt', 'nb', 'sea'] as $kind) {
+                    $b[$kind.'_term'] = $b[$kind.'_col'] ? $term : null;
+                }
+            }
+            if ($b['board_col'] && $b['board_term'] !== $term) {
+                $skippedBoard = $b['board_kind'];
+                $b['board_col'] = $b['board_kind'] = $b['board_term'] = $b['board_max'] = null;
+            }
+            $out[] = $b;
+        }
+        if ($skippedBoard) {
+            $notes[] = $skippedBoard === 'hy'
+                ? 'the HY columns were not imported, so Half Yearly marks stay as they are. For Annual marks, change the heading HY to ANNU.'
+                : 'the ANNU columns were not imported, because this is a Term 1 sheet.';
+        }
+
+        return $out;
     }
 
     /** Strips "(10)"/"(05)" style noise and whitespace from an already-normalized header label. */
@@ -727,6 +835,7 @@ class ClassTermMarksImportController extends Controller
      * @param  list<array<string, mixed>>  $failedLogsBuffer
      * @param  list<array<string, mixed>>  $marksBuffer
      * @param  array<int, string>  $examsTouched
+     * @param  array<int, array<int, true>>  $classSubjects  class id → subject ids
      * @return array<string, mixed>
      */
     private function importWideSubjectSheet(
@@ -745,6 +854,7 @@ class ClassTermMarksImportController extends Controller
         array &$failedLogsBuffer,
         array &$marksBuffer,
         array &$examsTouched,
+        array &$classSubjects,
         ImportExportLog $log,
         string $now
     ): array {
@@ -781,6 +891,7 @@ class ClassTermMarksImportController extends Controller
         }
 
         $scheduleCache = [];
+        $sheetClasses = [];
         $sheetMarks = 0;
         $sheetStudents = 0;
         $highestRow = (int) $sheet->getHighestDataRow();
@@ -833,6 +944,8 @@ class ClassTermMarksImportController extends Controller
                 continue;
             }
 
+            $sheetClasses[$class->id] = true;
+
             foreach ($blocks as $block) {
                 $subject = $block['subject'];
                 $cols = [
@@ -879,6 +992,7 @@ class ClassTermMarksImportController extends Controller
                     if ($parsedMark['skip']) {
                         continue;
                     }
+                    $classSubjects[$class->id][$subject->id] = true;
                     if (! $parsedMark['absent'] && $parsedMark['value'] !== null && $parsedMark['value'] > (float) $schedule->max_marks) {
                         $schedule->max_marks = max((float) $schedule->max_marks, $parsedMark['value'], $columnMax);
                         $schedule->save();
@@ -904,6 +1018,14 @@ class ClassTermMarksImportController extends Controller
 
             if (count($marksBuffer) >= 400) {
                 $this->flushMarks($marksBuffer);
+            }
+        }
+
+        // A class's own sheet lists exactly its subjects. One sheet for many classes lists everyone's,
+        // so there only subjects with a mark (collected above) count.
+        if (count($sheetClasses) === 1) {
+            foreach ($blocks as $block) {
+                $classSubjects[array_key_first($sheetClasses)][$block['subject']->id] = true;
             }
         }
 
@@ -1752,6 +1874,9 @@ class ClassTermMarksImportController extends Controller
         $key = preg_replace('/\s+(oral|written|total)$/', '', $key) ?? $key;
         $key = preg_replace('/\s*\(?\s*\d{1,3}\s*\)?\s*$/', '', $key) ?? $key;
         $key = trim($key);
+        if ($key === '') {
+            return null; // e.g. a "0" heading — an empty name would match every subject below
+        }
 
         if (isset($byLower[$key])) {
             return $byLower[$key];

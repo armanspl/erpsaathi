@@ -42,6 +42,7 @@
                     <p>Upload the school's marksheet workbook — one sheet covering <strong class="text-slate-600 dark:text-slate-300">every class</strong>, with <strong class="text-slate-600 dark:text-slate-300">Adm. No. / Name / Class / Roll No</strong> plus a per-subject block of <strong class="text-slate-600 dark:text-slate-300">PT1 / NB1 / SEA1 / TOT(20) / HY-or-ANNU(80) / TOT(100)</strong> columns (matched by header content, whatever the sheet is titled). Other sheets in the same file (e.g. a plain Oral/Written/Total view, or a non-subject-wise totals sheet) are duplicate views and are ignored automatically.</p>
                     <ul class="list-disc space-y-1 pl-4">
                         <li>Students matched by Adm. No. — must already exist. Class is read per-row, so one file covers Nursery through Class 8</li>
+                        <li>Subjects in a class's sheet are added to that class and its exams automatically, even before marks are filled in</li>
                         <li>Blank cells are skipped (no empty marks rows); TOT columns are computed sums and are never read — only PT1/NB1/SEA1/HY(or ANNU) are imported</li>
                         <li>PT1, NB1, SEA1 and HY(or ANNU) each become their own exam. Default max: PT=10, NB=5, SEA=5, HY/ANNU=80</li>
                         <li>Session/term are read from the filename (e.g. "…HY 2026-27.xlsx" → Half Yearly, Term-1); "…ANNU…" → Annual, Term-2</li>
@@ -224,6 +225,14 @@
                         <p v-if="importResult.stats.class">Class: <strong class="text-slate-700 dark:text-slate-200">{{ importResult.stats.class }}</strong></p>
                         <p v-if="importResult.stats.exams?.length" class="mt-1">Exams updated: <strong class="text-slate-700 dark:text-slate-200">{{ importResult.stats.exams.join(', ') }}</strong></p>
                         <p v-if="importResult.stats.marks_written != null">Marks cells written: <strong class="text-slate-700 dark:text-slate-200">{{ importResult.stats.marks_written }}</strong></p>
+                        <div v-if="Object.keys(importResult.stats.subjects_added || {}).length" class="mt-1">
+                            Subjects added to classes:
+                            <p v-for="(list, cls) in importResult.stats.subjects_added" :key="cls"><strong class="text-slate-700 dark:text-slate-200">{{ cls }}</strong> — {{ list.join(', ') }}</p>
+                        </div>
+                        <div v-if="importResult.stats.notes?.length" class="my-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+                            <p class="font-semibold">Check these headings in your Excel</p>
+                            <ul class="mt-1 list-disc space-y-0.5 pl-4"><li v-for="n in importResult.stats.notes" :key="n">{{ n }}</li></ul>
+                        </div>
                         <p v-if="importResult.stats.grades_written">Co-scholastic grades written: <strong class="text-slate-700 dark:text-slate-200">{{ importResult.stats.grades_written }}</strong></p>
                         <p v-if="importResult.stats.sheets_skipped_no_class?.length" class="mt-1 text-amber-600">No matching class: {{ importResult.stats.sheets_skipped_no_class.join('; ') }}</p>
                     </div>
@@ -284,6 +293,14 @@
                 </div>
             </div>
 
+            <div v-else-if="activeExportEntity === 'exam-marks'" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                <h3 class="mb-3 text-sm font-semibold text-slate-700 dark:text-slate-200">Exam Marks Export</h3>
+                <p class="mb-4 text-xs text-slate-400">Choose the exams and class to export. One sheet per class, same layout as the Exam Marks import.</p>
+                <div class="max-w-2xl rounded-xl border border-slate-100 p-4 dark:border-slate-800">
+                    <ExamMarksExportPanel :exporting="!!exportingKey" @export="onExamMarksExport" />
+                </div>
+            </div>
+
             <div v-else-if="exportEntityMeta" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
                 <div class="flex items-center justify-between gap-3">
                     <div class="flex items-center gap-2.5">
@@ -291,7 +308,6 @@
                         <div>
                             <p class="text-sm font-semibold text-slate-700 dark:text-slate-200">{{ exportEntityMeta.label }} Export</p>
                             <p v-if="exportEntityMeta.key === 'global'" class="text-xs text-slate-400">Includes SALARY … Bank sheet (same layout as import)</p>
-                            <p v-else-if="exportEntityMeta.key === 'exam-marks'" class="text-xs text-slate-400">One MARKSHEET workbook, every class (same layout as import)</p>
                             <p v-else-if="exportEntityMeta.key === 'academic-calendar'" class="text-xs text-slate-400">Same At A Glance layout as import</p>
                         </div>
                     </div>
@@ -386,6 +402,7 @@ import Breadcrumb from '../components/common/Breadcrumb.vue';
 import StudentExportPanel from '../components/export/StudentExportPanel.vue';
 import StudentUdiseExportPanel from '../components/export/StudentUdiseExportPanel.vue';
 import ExamCrossListExportPanel from '../components/export/ExamCrossListExportPanel.vue';
+import ExamMarksExportPanel from '../components/export/ExamMarksExportPanel.vue';
 import client from '../api/client';
 import { erpStore } from '../store';
 import { pushToast } from '../utils/toast';
@@ -636,6 +653,12 @@ const resultBreakdown = computed(() => {
 function handleFile(file) {
     if (!file) return;
     dragOver.value = false;
+    // An exam marklist dropped on Global Workbook: show Exam Marks Import instead
+    // (in place — changing the address would reload the page and lose the file).
+    if (activeEntity.value === 'global' && /mark\s*-?_?(list|sheet)/i.test(file.name) && visibleImportEntities.value.some((e) => e.key === 'exam-marks')) {
+        activeEntity.value = 'exam-marks';
+        pushToast('This is an exam marklist — switched to Exam Marks Import. Click Import to continue.', 'info');
+    }
     selectedFile.value = file;
     importResult.value = null;
 }
@@ -754,6 +777,20 @@ async function onStudentUdiseExport({ format, status, sessions, columns }) {
     try {
         await downloadExport('student-udise', format, { status, sessions, columns });
         pushToast(`Student UDISE exported as ${format.toUpperCase()}.`, 'success');
+    } finally {
+        exportingKey.value = null;
+    }
+}
+
+async function onExamMarksExport(params) {
+    exportingKey.value = 'exam-marks';
+    try {
+        const response = await client.get('/import-export/export/exam-marks', { params, responseType: 'blob' });
+        const match = (response.headers['content-disposition'] || '').match(/filename="?([^";]+)"?/i);
+        triggerBlobDownload(new Blob([response.data], { type: response.headers['content-type'] }), match ? match[1] : 'exam-marks.xlsx');
+        pushToast('Exam marks exported.', 'success');
+    } catch {
+        // The API client already shows the server's message.
     } finally {
         exportingKey.value = null;
     }

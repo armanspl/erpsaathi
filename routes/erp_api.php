@@ -943,6 +943,7 @@ Route::prefix('reports')->name('reports.')->middleware('erp.permission:reports.v
 Route::prefix('import-export')->name('import-export.')->middleware('demo.no_import')->group(function () {
     // Reads are available to any authenticated ERP user.
     Route::get('export/academic-calendar', [AcademicCalendarExportController::class, 'download'])->name('export.academic-calendar');
+    Route::get('export/exam-marks/options', [ClassTermMarksExportController::class, 'options'])->name('export.exam-marks.options');
     Route::get('export/exam-marks', [ClassTermMarksExportController::class, 'download'])->name('export.exam-marks');
     Route::get('export/exam-cross-list', [ExamCrossListExportController::class, 'download'])->name('export.exam-cross-list');
     Route::get('export/{entity}', [ExportController::class, 'download'])->name('export.download');
