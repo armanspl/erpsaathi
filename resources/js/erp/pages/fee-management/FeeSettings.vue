@@ -286,9 +286,21 @@
                         <span class="text-slate-500">{{ selectedHeadFee.name }} ({{ studentFeeSession }})</span>
                         <span class="font-semibold text-slate-800 dark:text-slate-100">₹{{ money(selectedHeadFee.amount) }}</span>
                     </div>
+                    <div v-if="selectedHeadFee.paid > 0" class="mt-1 flex items-center justify-between text-xs">
+                        <span class="text-slate-500">Paid</span>
+                        <span class="font-semibold text-emerald-600">₹{{ money(selectedHeadFee.paid) }}</span>
+                    </div>
+                    <div v-if="oneTimeAlready > 0" class="mt-1 flex items-center justify-between text-xs">
+                        <span class="text-slate-500">Already discount</span>
+                        <span class="font-semibold text-amber-600">₹{{ money(oneTimeAlready) }}</span>
+                    </div>
                     <div v-if="discountForm.value" class="mt-1 flex items-center justify-between text-xs">
-                        <span class="text-slate-500">After discount</span>
-                        <span class="font-semibold text-emerald-600">₹{{ money(Math.max(0, selectedHeadFee.amount - oneTimeDiscount)) }}</span>
+                        <span class="text-slate-500">This discount</span>
+                        <span class="font-semibold text-emerald-600">₹{{ money(oneTimeDiscount) }}</span>
+                    </div>
+                    <div class="mt-1 flex items-center justify-between border-t border-slate-200 pt-1 text-xs dark:border-slate-700">
+                        <span class="text-slate-500">Due</span>
+                        <span class="font-semibold text-slate-800 dark:text-slate-100">₹{{ money(Math.max(0, selectedHeadFee.amount - selectedHeadFee.paid - oneTimeAlready - oneTimeDiscount)) }}</span>
                     </div>
                 </template>
                 <template v-else>
@@ -307,6 +319,7 @@
                                 <th class="py-1">Month</th>
                                 <th class="py-1 text-right">Fee</th>
                                 <th class="py-1 text-right">Paid</th>
+                                <th class="py-1 text-right" title="Discount already given (earlier discounts / receipts)">Already Disc.</th>
                                 <th class="py-1 text-right">Discount</th>
                                 <th class="py-1 text-right">Due</th>
                             </tr>
@@ -322,11 +335,15 @@
                                         <span v-else>—</span>
                                     </td>
                                     <td class="py-1 text-right">
+                                        <span v-if="alreadyDisc(m) > 0" class="text-amber-600">₹{{ money(alreadyDisc(m)) }}</span>
+                                        <span v-else>—</span>
+                                    </td>
+                                    <td class="py-1 text-right">
                                         <input v-model.number="monthAmounts[m.key]" type="number" min="0" :max="m.amount" class="form-input !w-24 !py-0.5 text-right text-xs" placeholder="0" />
                                     </td>
                                     <td class="py-1 text-right font-medium">₹{{ money(monthDue(m)) }}</td>
                                 </template>
-                                <td v-else colspan="4" class="py-1 text-right text-xs italic">Not charged</td>
+                                <td v-else colspan="5" class="py-1 text-right text-xs italic">Not charged</td>
                             </tr>
                         </tbody>
                         <tfoot>
@@ -334,6 +351,7 @@
                                 <td class="py-1">Total</td>
                                 <td class="py-1 text-right">₹{{ money(selectedHeadFee.amount) }}</td>
                                 <td class="py-1 text-right text-emerald-600">₹{{ money(selectedHeadFee.paid) }}</td>
+                                <td class="py-1 text-right text-amber-600">₹{{ money(selectedHeadFee.months.reduce((s, m) => s + (m.charged ? alreadyDisc(m) : 0), 0)) }}</td>
                                 <td class="py-1 text-right text-emerald-600">₹{{ money(monthDiscountTotal) }}</td>
                                 <td class="py-1 text-right">₹{{ money(selectedHeadFee.months.reduce((s, m) => s + (m.charged ? monthDue(m) : 0), 0)) }}</td>
                             </tr>
@@ -472,9 +490,25 @@ watch(() => discountForm.fee_head_id, () => {
     if (!discountEditing.value) monthAmounts.value = {};
 });
 
-function monthDue(m) {
-    return Math.max(0, Number(m.amount) - Number(m.paid || 0) - (Number(monthAmounts.value[m.key]) || 0));
+// Discount already on this month, not counting the discount being edited (its amounts are in the input).
+function alreadyDisc(m) {
+    const own = Number(discountEditing.value?.month_amounts?.[m.key]) || 0;
+    return Math.max(0, Number(m.discount || 0) - own);
 }
+function monthDue(m) {
+    return Math.max(0, Number(m.amount) - Number(m.paid || 0) - alreadyDisc(m) - (Number(monthAmounts.value[m.key]) || 0));
+}
+// One-time heads: discount already given, minus the one being edited.
+const oneTimeAlready = computed(() => {
+    const h = selectedHeadFee.value;
+    if (!h || h.monthly) return 0;
+    const d = discountEditing.value;
+    let own = 0;
+    if (d && Number(d.fee_head?.id) === Number(h.fee_head_id) && !(d.month_amounts && Object.keys(d.month_amounts).length)) {
+        own = d.type === 'percentage' ? Math.round(Number(h.amount) * Number(d.value)) / 100 : Math.min(Number(d.value), Number(h.amount));
+    }
+    return Math.max(0, Number(h.discount || 0) - own);
+});
 
 function applyBulkMonths() {
     const v = Number(bulkMonthAmount.value) || 0;
