@@ -70,17 +70,26 @@ class FeeDiscountController extends Controller
             $hid = (int) $line['fee_head_id'];
             $heads[$hid] ??= ['fee_head_id' => $hid, 'name' => (string) ($headNames[$hid] ?? 'Fee'), 'monthly' => false, 'amount' => 0.0, 'months' => []];
             $heads[$hid]['amount'] += (float) $line['charge'];
+            $heads[$hid]['paid'] = ($heads[$hid]['paid'] ?? 0.0) + (float) $line['paid'];
             if ($line['month'] !== null) {
                 $heads[$hid]['monthly'] = true;
                 $m = (string) $line['month'];
-                $heads[$hid]['months'][$m] ??= ['key' => $m, 'label' => (string) ($labels[$m] ?? $m), 'amount' => 0.0];
+                $heads[$hid]['months'][$m] ??= ['key' => $m, 'label' => (string) ($labels[$m] ?? $m), 'amount' => 0.0, 'paid' => 0.0, 'charged' => true];
                 $heads[$hid]['months'][$m]['amount'] += (float) $line['charge'];
+                $heads[$hid]['months'][$m]['paid'] += (float) $line['paid'];
             }
         }
         foreach ($heads as &$h) {
+            // Every month of the session; months this student isn't billed show as not charged.
+            if ($h['monthly']) {
+                foreach ($months as $sm) {
+                    $h['months'][$sm['key']] ??= ['key' => $sm['key'], 'label' => $sm['label'], 'amount' => 0.0, 'paid' => 0.0, 'charged' => false];
+                }
+            }
             ksort($h['months']);
             $h['months'] = array_values($h['months']);
             $h['amount'] = round($h['amount'], 2);
+            $h['paid'] = round($h['paid'] ?? 0, 2);
         }
         unset($h);
 

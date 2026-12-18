@@ -306,26 +306,36 @@
                             <tr class="text-left text-slate-500">
                                 <th class="py-1">Month</th>
                                 <th class="py-1 text-right">Fee</th>
+                                <th class="py-1 text-right">Paid</th>
                                 <th class="py-1 text-right">Discount</th>
-                                <th class="py-1 text-right">Pay</th>
+                                <th class="py-1 text-right">Due</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="m in selectedHeadFee.months" :key="m.key" class="border-t border-slate-200 dark:border-slate-700">
+                            <tr v-for="m in selectedHeadFee.months" :key="m.key" class="border-t border-slate-200 dark:border-slate-700" :class="{ 'text-slate-400': !m.charged }">
                                 <td class="py-1">{{ m.label }}</td>
-                                <td class="py-1 text-right">₹{{ money(m.amount) }}</td>
-                                <td class="py-1 text-right">
-                                    <input v-model.number="monthAmounts[m.key]" type="number" min="0" :max="m.amount" class="form-input !w-24 !py-0.5 text-right text-xs" placeholder="0" />
-                                </td>
-                                <td class="py-1 text-right font-medium">₹{{ money(Math.max(0, m.amount - (Number(monthAmounts[m.key]) || 0))) }}</td>
+                                <template v-if="m.charged">
+                                    <td class="py-1 text-right">₹{{ money(m.amount) }}</td>
+                                    <td class="py-1 text-right">
+                                        <span v-if="m.paid >= m.amount" class="rounded bg-emerald-100 px-1.5 py-0.5 font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">Paid</span>
+                                        <span v-else-if="m.paid > 0" class="text-emerald-600">₹{{ money(m.paid) }}</span>
+                                        <span v-else>—</span>
+                                    </td>
+                                    <td class="py-1 text-right">
+                                        <input v-model.number="monthAmounts[m.key]" type="number" min="0" :max="m.amount" class="form-input !w-24 !py-0.5 text-right text-xs" placeholder="0" />
+                                    </td>
+                                    <td class="py-1 text-right font-medium">₹{{ money(monthDue(m)) }}</td>
+                                </template>
+                                <td v-else colspan="4" class="py-1 text-right text-xs italic">Not charged</td>
                             </tr>
                         </tbody>
                         <tfoot>
                             <tr class="border-t border-slate-300 font-semibold dark:border-slate-600">
                                 <td class="py-1">Total</td>
                                 <td class="py-1 text-right">₹{{ money(selectedHeadFee.amount) }}</td>
+                                <td class="py-1 text-right text-emerald-600">₹{{ money(selectedHeadFee.paid) }}</td>
                                 <td class="py-1 text-right text-emerald-600">₹{{ money(monthDiscountTotal) }}</td>
-                                <td class="py-1 text-right">₹{{ money(Math.max(0, selectedHeadFee.amount - monthDiscountTotal)) }}</td>
+                                <td class="py-1 text-right">₹{{ money(selectedHeadFee.months.reduce((s, m) => s + (m.charged ? monthDue(m) : 0), 0)) }}</td>
                             </tr>
                         </tfoot>
                     </table>
@@ -462,10 +472,14 @@ watch(() => discountForm.fee_head_id, () => {
     if (!discountEditing.value) monthAmounts.value = {};
 });
 
+function monthDue(m) {
+    return Math.max(0, Number(m.amount) - Number(m.paid || 0) - (Number(monthAmounts.value[m.key]) || 0));
+}
+
 function applyBulkMonths() {
     const v = Number(bulkMonthAmount.value) || 0;
     const out = {};
-    for (const m of selectedHeadFee.value?.months || []) out[m.key] = Math.min(v, Number(m.amount) || 0);
+    for (const m of selectedHeadFee.value?.months || []) if (m.charged) out[m.key] = Math.min(v, Number(m.amount) || 0);
     monthAmounts.value = out;
 }
 
