@@ -3,7 +3,11 @@
 namespace App\Http\Controllers\Erp\FeeManagement;
 
 use App\Http\Controllers\Controller;
+use App\Models\AcademicSession;
 use App\Models\FeeDiscount;
+use App\Models\FeeHead;
+use App\Models\Student;
+use App\Services\FeeBalanceService;
 use App\Support\FeeCache;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -45,14 +49,75 @@ class FeeDiscountController extends Controller
         return response()->json(['success' => true]);
     }
 
+    /**
+     * The student's fee in the current session, per head: one-time/annual heads give an amount,
+     * monthly heads (Tuition, Transport) give each month's fee — for the Add Discount drawer.
+     */
+    public function studentFees(Request $request, Student $student)
+    {
+        $session = AcademicSession::fromRequest($request, true);
+        if (! $session) {
+            return response()->json(['session' => null, 'heads' => []]);
+        }
+        $months = $session->months();
+        $labels = collect($months)->pluck('label', 'key');
+        $lines = app(FeeBalanceService::class)
+            ->remainingLinesForMonths($student, $session, array_column($months, 'key'))['lines'] ?? [];
+
+        $headNames = FeeHead::query()->pluck('name', 'id');
+        $heads = [];
+        foreach ($lines as $line) {
+            $hid = (int) $line['fee_head_id'];
+            $heads[$hid] ??= ['fee_head_id' => $hid, 'name' => (string) ($headNames[$hid] ?? 'Fee'), 'monthly' => false, 'amount' => 0.0, 'months' => []];
+            $heads[$hid]['amount'] += (float) $line['charge'];
+            if ($line['month'] !== null) {
+                $heads[$hid]['monthly'] = true;
+                $m = (string) $line['month'];
+                $heads[$hid]['months'][$m] ??= ['key' => $m, 'label' => (string) ($labels[$m] ?? $m), 'amount' => 0.0];
+                $heads[$hid]['months'][$m]['amount'] += (float) $line['charge'];
+            }
+        }
+        foreach ($heads as &$h) {
+            ksort($h['months']);
+            $h['months'] = array_values($h['months']);
+            $h['amount'] = round($h['amount'], 2);
+        }
+        unset($h);
+
+        return response()->json([
+            'session' => ['id' => $session->id, 'name' => $session->name],
+            'heads' => array_values($heads),
+        ]);
+    }
+
     private function validated(Request $request): array
     {
-        return $request->validate([
+        $data = $request->validate([
             'student_id' => 'required|exists:students,id',
             'fee_head_id' => 'nullable|exists:fee_heads,id',
             'type' => ['required', Rule::in(['percentage', 'fixed'])],
             'value' => 'required|numeric|min:0',
+            'month_amounts' => 'nullable|array',
+            'month_amounts.*' => 'nullable|numeric|min:0',
             'reason' => 'nullable|string|max:255',
         ]);
+
+        $months = [];
+        foreach ((array) ($data['month_amounts'] ?? []) as $month => $amount) {
+            if (preg_match('/^\d{4}-\d{2}$/', (string) $month) && (float) $amount > 0) {
+                $months[(string) $month] = round((float) $amount, 2);
+            }
+        }
+        ksort($months);
+        // Month-wise discounts need a head; the total is stored in value for lists/reports.
+        if ($months !== [] && ! empty($data['fee_head_id'])) {
+            $data['month_amounts'] = $months;
+            $data['type'] = 'fixed';
+            $data['value'] = array_sum($months);
+        } else {
+            $data['month_amounts'] = null;
+        }
+
+        return $data;
     }
 }

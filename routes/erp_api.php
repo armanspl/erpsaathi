@@ -388,6 +388,7 @@ Route::prefix('fee-management')->name('fee-management.')->group(function () {
     Route::get('structures', [ErpFeeStructureController::class, 'index'])->name('structures.index');
     Route::get('transport-routes', [RouteController::class, 'index'])->name('transport-routes.index');
     Route::get('discounts', [FeeDiscountController::class, 'index'])->name('discounts.index');
+    Route::get('discounts/student-fees/{student}', [FeeDiscountController::class, 'studentFees'])->name('discounts.student-fees');
     Route::get('fine-rules', [FineRuleController::class, 'index'])->name('fine-rules.index');
     Route::get('due', [FeeDueController::class, 'index'])->name('due.index');
     Route::get('due/meta', [FeeDueController::class, 'meta'])->name('due.meta');

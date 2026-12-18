@@ -421,6 +421,11 @@ class FeeCalculator
         foreach ($discounts as $d) {
             $value = (float) $d->value;
             $headId = $d->fee_head_id !== null ? (int) $d->fee_head_id : null;
+            if ($d->monthAmounts() !== []) {
+                $total += array_sum($d->monthAmounts());
+
+                continue;
+            }
             if ($d->type === 'percentage') {
                 $base = $headId !== null ? (float) ($headAmounts[$headId] ?? 0) : $totalFee;
                 $amount = round($base * ($value / 100), 2);
@@ -458,6 +463,9 @@ class FeeCalculator
         $pools = [];
 
         foreach ($discounts as $d) {
+            if ($d->monthAmounts() !== []) {
+                continue; // month-wise discounts are applied per month by FeeBalanceService::monthPools()
+            }
             $value = (float) $d->value;
             $headId = $d->fee_head_id !== null ? (int) $d->fee_head_id : 0;
             if ($d->type === 'percentage') {

@@ -120,7 +120,10 @@
                             </td>
                             <td class="px-4 py-3 text-slate-500">{{ d.fee_head?.name || 'All Fees' }}</td>
                             <td class="px-4 py-3 capitalize text-slate-500">{{ d.type }}</td>
-                            <td class="px-4 py-3">{{ d.type === 'percentage' ? `${d.value}%` : `₹${money(d.value)}` }}</td>
+                            <td class="px-4 py-3">
+                                {{ d.type === 'percentage' ? `${d.value}%` : `₹${money(d.value)}` }}
+                                <div v-if="d.month_amounts && Object.keys(d.month_amounts).length" class="text-xs text-slate-400">{{ monthSummary(d.month_amounts) }}</div>
+                            </td>
                             <td class="px-4 py-3 text-slate-500">{{ d.reason || '—' }}</td>
                             <td class="px-4 py-3 text-right">
                                 <button type="button" class="mr-1 text-xs font-semibold text-primary-600" @click="openDiscountEdit(d)">Edit</button>
@@ -259,10 +262,12 @@
         <SlideOver :open="discountOpen" :title="discountEditing ? 'Edit Discount' : 'Add Discount'" @close="discountOpen = false">
             <div>
                 <label class="form-label">Student</label>
-                <select v-model="discountForm.student_id" class="form-input">
-                    <option :value="null">Select student</option>
-                    <option v-for="s in students" :key="s.id" :value="s.id">{{ s.name }} ({{ s.admission_no }})</option>
-                </select>
+                <SearchableSelect
+                    v-model="discountForm.student_id"
+                    :options="studentOptions"
+                    placeholder="Search name or admission no…"
+                    empty-label="Select student"
+                />
             </div>
             <div>
                 <label class="form-label">Fee Head (optional)</label>
@@ -271,7 +276,63 @@
                     <option v-for="h in heads" :key="h.id" :value="h.id">{{ h.name }}</option>
                 </select>
             </div>
-            <div class="grid grid-cols-2 gap-3">
+
+            <!-- Student's fee for the chosen head -->
+            <div v-if="discountForm.student_id && discountForm.fee_head_id" class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm dark:border-slate-700 dark:bg-slate-800/50">
+                <p v-if="studentFeeLoading" class="text-slate-400">Loading student fee…</p>
+                <p v-else-if="!selectedHeadFee" class="text-amber-600">This student has no {{ selectedHeadName }} in {{ studentFeeSession || 'the current session' }}.</p>
+                <template v-else-if="!selectedHeadFee.monthly">
+                    <div class="flex items-center justify-between">
+                        <span class="text-slate-500">{{ selectedHeadFee.name }} ({{ studentFeeSession }})</span>
+                        <span class="font-semibold text-slate-800 dark:text-slate-100">₹{{ money(selectedHeadFee.amount) }}</span>
+                    </div>
+                    <div v-if="discountForm.value" class="mt-1 flex items-center justify-between text-xs">
+                        <span class="text-slate-500">After discount</span>
+                        <span class="font-semibold text-emerald-600">₹{{ money(Math.max(0, selectedHeadFee.amount - oneTimeDiscount)) }}</span>
+                    </div>
+                </template>
+                <template v-else>
+                    <div class="mb-2 flex items-center justify-between">
+                        <span class="text-slate-500">{{ selectedHeadFee.name }} per month ({{ studentFeeSession }})</span>
+                        <span class="text-xs text-slate-400">Total ₹{{ money(selectedHeadFee.amount) }}</span>
+                    </div>
+                    <div class="mb-2 flex items-center gap-2">
+                        <input v-model.number="bulkMonthAmount" type="number" min="0" class="form-input !py-1 text-xs" placeholder="Same discount for every month" />
+                        <button type="button" class="btn-outline shrink-0 !px-2 !py-1 text-xs" @click="applyBulkMonths">Apply all</button>
+                        <button type="button" class="btn-outline shrink-0 !px-2 !py-1 text-xs" @click="monthAmounts = {}">Clear</button>
+                    </div>
+                    <table class="w-full text-xs">
+                        <thead>
+                            <tr class="text-left text-slate-500">
+                                <th class="py-1">Month</th>
+                                <th class="py-1 text-right">Fee</th>
+                                <th class="py-1 text-right">Discount</th>
+                                <th class="py-1 text-right">Pay</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="m in selectedHeadFee.months" :key="m.key" class="border-t border-slate-200 dark:border-slate-700">
+                                <td class="py-1">{{ m.label }}</td>
+                                <td class="py-1 text-right">₹{{ money(m.amount) }}</td>
+                                <td class="py-1 text-right">
+                                    <input v-model.number="monthAmounts[m.key]" type="number" min="0" :max="m.amount" class="form-input !w-24 !py-0.5 text-right text-xs" placeholder="0" />
+                                </td>
+                                <td class="py-1 text-right font-medium">₹{{ money(Math.max(0, m.amount - (Number(monthAmounts[m.key]) || 0))) }}</td>
+                            </tr>
+                        </tbody>
+                        <tfoot>
+                            <tr class="border-t border-slate-300 font-semibold dark:border-slate-600">
+                                <td class="py-1">Total</td>
+                                <td class="py-1 text-right">₹{{ money(selectedHeadFee.amount) }}</td>
+                                <td class="py-1 text-right text-emerald-600">₹{{ money(monthDiscountTotal) }}</td>
+                                <td class="py-1 text-right">₹{{ money(Math.max(0, selectedHeadFee.amount - monthDiscountTotal)) }}</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </template>
+            </div>
+
+            <div v-if="!isMonthlyHead" class="grid grid-cols-2 gap-3">
                 <div>
                     <label class="form-label">Type</label>
                     <select v-model="discountForm.type" class="form-input">
@@ -299,6 +360,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import SlideOver from '../../components/common/SlideOver.vue';
+import SearchableSelect from '../../components/common/SearchableSelect.vue';
 import client from '../../api/client';
 import { fetchFeeLookups, fetchFeeStudentsLite, invalidateFeeLookups } from '../../api/feeManagement';
 import { pushToast } from '../../utils/toast';
@@ -354,6 +416,63 @@ const discountForm = reactive({ student_id: null, fee_head_id: null, type: 'perc
 
 function money(n) {
     return Number(n || 0).toLocaleString('en-IN');
+}
+
+const studentOptions = computed(() => students.value.map((s) => ({
+    value: s.id,
+    label: [s.name, `(${s.admission_no})`, s.class_name || s.class || ''].filter(Boolean).join(' '),
+})));
+
+// Student's fee per head (Add/Edit Discount drawer)
+const studentFeeHeads = ref([]);
+const studentFeeSession = ref('');
+const studentFeeLoading = ref(false);
+const monthAmounts = ref({});
+const bulkMonthAmount = ref(null);
+let studentFeeReq = 0;
+
+const selectedHeadFee = computed(() => studentFeeHeads.value.find((h) => Number(h.fee_head_id) === Number(discountForm.fee_head_id)) || null);
+const selectedHeadName = computed(() => heads.value.find((h) => Number(h.id) === Number(discountForm.fee_head_id))?.name || 'fee');
+const isMonthlyHead = computed(() => !!selectedHeadFee.value?.monthly);
+const monthDiscountTotal = computed(() => Object.values(monthAmounts.value).reduce((s, v) => s + (Number(v) || 0), 0));
+const oneTimeDiscount = computed(() => {
+    const fee = Number(selectedHeadFee.value?.amount || 0);
+    const v = Number(discountForm.value || 0);
+    return discountForm.type === 'percentage' ? Math.round(fee * v) / 100 : Math.min(v, fee);
+});
+
+async function loadStudentFees(studentId) {
+    const req = ++studentFeeReq;
+    studentFeeHeads.value = [];
+    if (!studentId) return;
+    studentFeeLoading.value = true;
+    try {
+        const { data } = await client.get(`/fee-management/discounts/student-fees/${studentId}`);
+        if (req !== studentFeeReq) return;
+        studentFeeHeads.value = data.heads || [];
+        studentFeeSession.value = data.session?.name || '';
+    } finally {
+        if (req === studentFeeReq) studentFeeLoading.value = false;
+    }
+}
+watch(() => discountForm.student_id, (id) => {
+    if (discountOpen.value) loadStudentFees(id);
+});
+watch(() => discountForm.fee_head_id, () => {
+    if (!discountEditing.value) monthAmounts.value = {};
+});
+
+function applyBulkMonths() {
+    const v = Number(bulkMonthAmount.value) || 0;
+    const out = {};
+    for (const m of selectedHeadFee.value?.months || []) out[m.key] = Math.min(v, Number(m.amount) || 0);
+    monthAmounts.value = out;
+}
+
+function monthSummary(map) {
+    const keys = Object.keys(map || {}).sort();
+    const label = (k) => new Date(`${k}-01T00:00:00`).toLocaleString('en-IN', { month: 'short' });
+    return keys.map((k) => `${label(k)} ₹${money(map[k])}`).join(', ');
 }
 
 function genericSort(list, key, dir) {
@@ -552,6 +671,9 @@ async function removeFine(r) {
 function openDiscountAdd() {
     discountEditing.value = null;
     Object.assign(discountForm, { student_id: null, fee_head_id: null, type: 'percentage', value: null, reason: '' });
+    monthAmounts.value = {};
+    bulkMonthAmount.value = null;
+    studentFeeHeads.value = [];
     discountOpen.value = true;
 }
 function openDiscountEdit(d) {
@@ -563,13 +685,26 @@ function openDiscountEdit(d) {
         value: Number(d.value),
         reason: d.reason || '',
     });
+    monthAmounts.value = { ...(d.month_amounts || {}) };
+    bulkMonthAmount.value = null;
     discountOpen.value = true;
+    loadStudentFees(discountForm.student_id);
 }
 async function saveDiscount() {
+    const payload = { ...discountForm, month_amounts: null };
+    if (isMonthlyHead.value) {
+        const months = {};
+        for (const [k, v] of Object.entries(monthAmounts.value)) if (Number(v) > 0) months[k] = Number(v);
+        if (!Object.keys(months).length) {
+            pushToast('Enter a discount for at least one month.', 'error');
+            return;
+        }
+        Object.assign(payload, { month_amounts: months, type: 'fixed', value: Object.values(months).reduce((s, v) => s + v, 0) });
+    }
     saving.value = true;
     try {
-        if (discountEditing.value) await client.put(`/fee-management/discounts/${discountEditing.value.id}`, discountForm);
-        else await client.post('/fee-management/discounts', discountForm);
+        if (discountEditing.value) await client.put(`/fee-management/discounts/${discountEditing.value.id}`, payload);
+        else await client.post('/fee-management/discounts', payload);
         invalidateFeeLookups();
         discountOpen.value = false;
         pushToast('Discount saved.', 'success');

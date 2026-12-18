@@ -411,6 +411,34 @@ class FeeBalanceService
     }
 
     /**
+     * Month-wise FeeDiscount rows (Tuition / Transport): pool key "m:{headId}:{YYYY-MM}", net of a
+     * discount already given on a receipt for that same head and month.
+     *
+     * @param  array<string, array<string, float>>  $discountByMonth  headKey => month => amount
+     * @return array<string, float>
+     */
+    private function monthPools(Student $student, array $discountByMonth): array
+    {
+        $pools = [];
+        foreach ($this->structureDiscountsFor($student) as $d) {
+            $headId = (int) ($d->fee_head_id ?? 0);
+            if ($headId <= 0) {
+                continue;
+            }
+            foreach ($d->monthAmounts() as $month => $amount) {
+                $key = "m:{$headId}:{$month}";
+                $pools[$key] = ($pools[$key] ?? 0.0) + $amount;
+            }
+        }
+        foreach ($pools as $key => $amount) {
+            [, $headId, $month] = explode(':', $key);
+            $pools[$key] = max(0.0, $amount - (float) ($discountByMonth[$headId][$month] ?? 0));
+        }
+
+        return $pools;
+    }
+
+    /**
      * Prefetch discount/waiver months for a cohort.
      *
      * @param  list<int>  $studentIds
@@ -952,7 +980,7 @@ class FeeBalanceService
         $structurePools = $this->structurePoolsNetOfPayments(
             FeeCalculator::structureDiscountPools($this->structureDiscountsFor($student), $breakdown->all()),
             $paidDiscounts
-        );
+        ) + $this->monthPools($student, $discountByMonth);
 
         $normalizeFreq = static function ($row): string {
             return strtolower(str_replace(' ', '_', (string) ($row['frequency'] ?? 'monthly')));
@@ -1021,7 +1049,8 @@ class FeeBalanceService
             $stillOwed = max(0.0, $unit - $fromPaid - $fromDisc);
             if ($stillOwed > 0) {
                 $headId = (int) $headKey;
-                foreach ([$headId, 0] as $poolKey) {
+                $poolKeys = $monthKey !== null ? ["m:{$headId}:{$monthKey}", $headId, 0] : [$headId, 0];
+                foreach ($poolKeys as $poolKey) {
                     if ($stillOwed <= 0) {
                         break;
                     }
@@ -1152,16 +1181,17 @@ class FeeBalanceService
         $structurePools = $this->structurePoolsNetOfPayments(
             FeeCalculator::structureDiscountPools($this->structureDiscountsFor($student), $breakdown->all()),
             $paidDiscounts
-        );
+        ) + $this->monthPools($student, $discountByMonth);
 
         $normalizeFreq = static function ($row): string {
             return strtolower(str_replace(' ', '_', (string) ($row['frequency'] ?? 'monthly')));
         };
 
-        $takeStructure = static function (string $headKey, float $stillOwed) use (&$structurePools): float {
+        $takeStructure = static function (string $headKey, float $stillOwed, ?string $monthKey = null) use (&$structurePools): float {
             $taken = 0.0;
             $headId = (int) $headKey;
-            foreach ([$headId, 0] as $poolKey) {
+            $poolKeys = $monthKey !== null ? ["m:{$headId}:{$monthKey}", $headId, 0] : [$headId, 0];
+            foreach ($poolKeys as $poolKey) {
                 if ($stillOwed <= 0) {
                     break;
                 }
@@ -1223,7 +1253,7 @@ class FeeBalanceService
                     $covered = min($unit, $mPaid + $mDisc);
                     $fromPaid = min($mPaid, $covered);
                     $fromDisc = max(0.0, $covered - $fromPaid);
-                    $fromDisc += $takeStructure($headKey, max(0.0, $unit - $fromPaid - $fromDisc));
+                    $fromDisc += $takeStructure($headKey, max(0.0, $unit - $fromPaid - $fromDisc), in_array($freq, ['annual', 'one_time'], true) ? null : $monthKey);
                 }
 
                 $cats[$name] = ($cats[$name] ?? 0) + $unit;
@@ -1247,7 +1277,7 @@ class FeeBalanceService
                     $covered = min($transportFare, $mPaid + $mDisc);
                     $fromPaid = min($mPaid, $covered);
                     $fromDisc = max(0.0, $covered - $fromPaid);
-                    $fromDisc += $takeStructure($headKey, max(0.0, $transportFare - $fromPaid - $fromDisc));
+                    $fromDisc += $takeStructure($headKey, max(0.0, $transportFare - $fromPaid - $fromDisc), $monthKey);
                 }
                 $cats['Transport'] = ($cats['Transport'] ?? 0) + $transportFare;
                 $charge += $transportFare;
