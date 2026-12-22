@@ -14,6 +14,7 @@ use App\Services\SpreadsheetImportReader;
 use App\Services\StudentSubjectEnrollmentService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -75,6 +76,13 @@ class MarkController extends Controller
         }
 
         $schedule = ExamSchedule::create($data);
+        // Columns were reordered before: put the new subject at the end.
+        if (Schema::hasColumn('exam_schedules', 'sort_order')) {
+            $max = (int) ExamSchedule::where('exam_id', $schedule->exam_id)->where('school_class_id', $schedule->school_class_id)->max('sort_order');
+            if ($max > 0) {
+                $schedule->forceFill(['sort_order' => $max + 1])->save();
+            }
+        }
 
         return response()->json([
             'id' => $schedule->id,
@@ -353,8 +361,29 @@ class MarkController extends Controller
         return ExamSchedule::with('subject:id,name')
             ->where('exam_id', $examId)
             ->where('school_class_id', $schoolClassId)
+            ->when(Schema::hasColumn('exam_schedules', 'sort_order'), fn ($q) => $q->orderBy('sort_order'))
             ->orderBy('id')
             ->get();
+    }
+
+    /** Save the subject column order (drag left / right on Marks Management). */
+    public function reorderSubjects(Request $request)
+    {
+        $data = $request->validate([
+            'exam_id' => 'required|integer',
+            'school_class_id' => 'required|integer',
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'integer',
+        ]);
+        foreach (array_values($data['ids']) as $i => $id) {
+            ExamSchedule::query()
+                ->where('id', $id)
+                ->where('exam_id', $data['exam_id'])
+                ->where('school_class_id', $data['school_class_id'])
+                ->update(['sort_order' => $i + 1]);
+        }
+
+        return response()->json(['success' => true]);
     }
 
     private function rosterStudents(array $data)

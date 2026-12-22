@@ -125,10 +125,24 @@
                                 <th class="cursor-pointer whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500" @click="toggleSort('admission_no')">Admission ID {{ sortArrow('admission_no') }}</th>
                                 <th class="cursor-pointer whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500" @click="toggleSort('roll_no')">Roll No {{ sortArrow('roll_no') }}</th>
                                 <th class="cursor-pointer whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500" @click="toggleSort('name')">Student Name {{ sortArrow('name') }}</th>
-                                <th v-for="subj in sheet.subjects" :key="subj.id" class="whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                                <th
+                                    v-for="(subj, sIdx) in sheet.subjects"
+                                    :key="subj.id"
+                                    draggable="true"
+                                    class="cursor-move select-none whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500"
+                                    :class="{ 'bg-primary-50 dark:bg-primary-500/10': dragOverIdx === sIdx && dragIdx !== sIdx, 'opacity-50': dragIdx === sIdx }"
+                                    title="Drag left / right to move this subject"
+                                    @dragstart="onSubjDragStart(sIdx, $event)"
+                                    @dragover.prevent="dragOverIdx = sIdx"
+                                    @dragleave="dragOverIdx === sIdx && (dragOverIdx = null)"
+                                    @drop.prevent="onSubjDrop(sIdx)"
+                                    @dragend="dragIdx = dragOverIdx = null"
+                                >
+                                    <button v-if="sIdx > 0" type="button" class="mr-1 text-slate-300 hover:text-primary-600" title="Move left" @click="moveSubject(sIdx, sIdx - 1)">‹</button>
                                     {{ subj.name }}
                                     <span v-if="subj.is_optional" class="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold normal-case text-amber-700 dark:bg-amber-500/20 dark:text-amber-400" title="Optional subject — applies only to enrolled students">Optional</span>
                                     <button type="button" class="ml-1 text-rose-400 hover:text-rose-600" title="Remove subject" @click="removeSubject(subj)">×</button>
+                                    <button v-if="sIdx < sheet.subjects.length - 1" type="button" class="ml-1 text-slate-300 hover:text-primary-600" title="Move right" @click="moveSubject(sIdx, sIdx + 1)">›</button>
                                 </th>
                                 <th class="cursor-pointer whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500" @click="toggleSort('total')">Total {{ sortArrow('total') }}</th>
                                 <th class="cursor-pointer whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500" @click="toggleSort('percentage')">% {{ sortArrow('percentage') }}</th>
@@ -565,6 +579,39 @@ async function removeSubject(subj) {
     await client.delete(`/exams/marks/subjects/${subj.id}`);
     pushToast('Subject removed.', 'success');
     await loadSheet();
+}
+
+// --- Subject column order (drag or ‹ › to move; saved per exam + class) ---
+const dragIdx = ref(null);
+const dragOverIdx = ref(null);
+
+function onSubjDragStart(idx, event) {
+    dragIdx.value = idx;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', String(idx));
+}
+
+function onSubjDrop(idx) {
+    const from = dragIdx.value;
+    dragIdx.value = dragOverIdx.value = null;
+    if (from === null || from === idx) return;
+    moveSubject(from, idx);
+}
+
+async function moveSubject(from, to) {
+    const list = [...sheet.value.subjects];
+    const [moved] = list.splice(from, 1);
+    list.splice(to, 0, moved);
+    sheet.value.subjects = list;
+    try {
+        await client.post('/exams/marks/subjects/order', {
+            exam_id: filters.exam_id,
+            school_class_id: filters.school_class_id,
+            ids: list.map((s) => s.id),
+        });
+    } catch {
+        pushToast('Could not save the subject order.', 'error');
+    }
 }
 
 // --- Context modal (shared shape by Template + Import) ---

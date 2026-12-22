@@ -582,6 +582,7 @@ Route::prefix('exams')->name('exams.')->group(function () {
         Route::delete('grade-system/{gradeSystem}', [GradeSystemController::class, 'destroy'])->name('grade-system.destroy');
 
         Route::post('marks/subjects', [MarkController::class, 'addSubject'])->name('marks.subjects.store');
+        Route::post('marks/subjects/order', [MarkController::class, 'reorderSubjects'])->name('marks.subjects.order');
         Route::delete('marks/subjects/{examSchedule}', [MarkController::class, 'removeSubject'])->name('marks.subjects.destroy');
         Route::post('marks/save', [MarkController::class, 'save'])->name('marks.save');
         Route::delete('marks/sheet', [MarkController::class, 'deleteSheet'])->name('marks.sheet.destroy');

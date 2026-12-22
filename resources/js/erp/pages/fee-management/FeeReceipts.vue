@@ -844,7 +844,27 @@
                                             <button type="button" class="text-primary-400 hover:text-rose-600" :title="`Remove ${editMonthLabel(m)}`" @click="removeEditItemMonth(idx, m)">×</button>
                                         </span>
                                         <span v-if="!item.months.length" class="text-xs text-slate-400">No month (one-time fee)</span>
-                                        <input v-model="editNewMonth[item.key]" type="month" class="form-input !w-auto !py-1 !text-xs" @change="addEditItemMonth(idx)" />
+                                    </div>
+                                    <div class="mt-2 flex items-center gap-2">
+                                        <button type="button" class="rounded px-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" title="Previous year" @click="shiftEditYear(item, -1)">‹</button>
+                                        <span class="text-xs font-medium text-slate-500">{{ editYearFor(item) }}-{{ String(editYearFor(item) + 1).slice(2) }}</span>
+                                        <button type="button" class="rounded px-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" title="Next year" @click="shiftEditYear(item, 1)">›</button>
+                                        <span class="text-[11px] text-slate-400">Click a month to add / remove it</span>
+                                    </div>
+                                    <div class="mt-1 grid grid-cols-6 gap-1 sm:grid-cols-12">
+                                        <button
+                                            v-for="m in editGridMonths(item)"
+                                            :key="m"
+                                            type="button"
+                                            class="rounded-md border px-1 py-1 text-[11px] font-medium transition"
+                                            :class="item.months.includes(m)
+                                                ? 'border-primary-500 bg-primary-600 text-white'
+                                                : (item.original?.months || []).includes(m)
+                                                    ? 'border-amber-300 text-amber-700 line-through'
+                                                    : 'border-slate-200 text-slate-600 hover:border-primary-300 dark:border-slate-700 dark:text-slate-300'"
+                                            @click="toggleEditMonth(idx, m)"
+                                            :title="editMonthLabel(m)"
+                                        >{{ new Date(`${m}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'short' }) }}</button>
                                     </div>
                                     <p v-if="item.original && editMonthsText(item.months) !== editMonthsText(item.original.months)" class="mt-1 text-[11px] text-amber-700">was {{ editMonthsText(item.original.months) || 'no month' }}</p>
                                 </div>
@@ -2064,6 +2084,29 @@ function addEditItemMonth(idx) {
     if (!m) return;
     if (!item.months.includes(m)) item.months = [...item.months, m].sort();
     editNewMonth[item.key] = '';
+}
+
+// Month grid for an edited line: Mar (year) → Feb (year + 1), the school's session order.
+const editYear = reactive({});
+function editYearFor(item) {
+    if (editYear[item.key] != null) return editYear[item.key];
+    const ref = item.months[0] || item.original?.months?.[0] || String(editForm.payment_date || '').slice(0, 7) || new Date().toISOString().slice(0, 7);
+    const [y, mm] = ref.split('-').map(Number);
+    return mm >= 3 ? y : y - 1;
+}
+function shiftEditYear(item, step) {
+    editYear[item.key] = editYearFor(item) + step;
+}
+function editGridMonths(item) {
+    const y = editYearFor(item);
+    return Array.from({ length: 12 }, (_, i) => {
+        const d = new Date(y, 2 + i, 1);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    });
+}
+function toggleEditMonth(idx, m) {
+    const item = editForm.items[idx];
+    item.months = item.months.includes(m) ? item.months.filter((x) => x !== m) : [...item.months, m].sort();
 }
 
 function removeEditItemMonth(idx, month) {

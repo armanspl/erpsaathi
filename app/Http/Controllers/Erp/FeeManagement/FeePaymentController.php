@@ -1230,38 +1230,8 @@ class FeePaymentController extends Controller
             $multiSession = $items->map(fn ($i) => $payment->itemSessionId($i))->unique()->count() > 1;
         }
 
-        // Only NEWLY added (fee head, month) pairs need to be checked against other receipts —
-        // months this payment already covered before the edit are status quo, not a new
-        // collision, even if legacy/imported data happens to overlap them elsewhere.
-        $originalHeadMonths = collect($payment->items ?? [])->flatMap(
-            fn ($i) => collect($i['months'] ?? array_filter([$i['month'] ?? null]))
-                ->map(fn ($m) => ($i['fee_head_id'] ?? 0) . ':' . $m)
-        )->unique();
-        $newHeadMonths = $items->flatMap(fn ($i) => collect($i['months'] ?? [])->map(
-            fn ($m) => $i['fee_head_id'] . ':' . $m
-        ))->unique()->diff($originalHeadMonths)->values();
-        if ($newHeadMonths->isNotEmpty()) {
-            $overlap = FeePayment::query()
-                ->where('student_id', $payment->student_id)
-                ->touchingSessions($items->map(fn ($i) => $payment->itemSessionId($i))->push((int) $payment->academic_session_id)->unique()->values()->all())
-                ->where('id', '!=', $payment->id)
-                ->where('status', '!=', 'Rolled Back')
-                ->get(['items'])
-                ->flatMap(fn (FeePayment $p) => collect($p->items ?? [])->flatMap(
-                    fn ($i) => collect($i['months'] ?? array_filter([$i['month'] ?? null]))
-                        ->map(fn ($m) => ($i['fee_head_id'] ?? 0) . ':' . $m)
-                ))
-                ->unique()
-                ->intersect($newHeadMonths)
-                ->values()
-                ->map(fn ($key) => explode(':', $key, 2)[1] ?? $key)
-                ->all();
-            if ($overlap !== []) {
-                throw ValidationException::withMessages([
-                    'months' => 'These months are already paid on another receipt for the same fee head: ' . implode(', ', $overlap) . '.',
-                ]);
-            }
-        }
+        // Months may be changed freely, even to a month another receipt of the same fee head also
+        // covers (the school corrects its own records) — no overlap check on edit.
 
         $amount = $sameMoney
             ? (float) $payment->amount
